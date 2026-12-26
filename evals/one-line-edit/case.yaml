@@ -1,0 +1,33 @@
+schema_version: "1.1"
+name: one-line-edit
+description: >
+  The skills must stay out. An ordinary session, with none of the roles, in a prepared project: the user asks for one word to be
+  mended. No plan, no task file, no worker.
+tags: [stay-out, bare]
+context:
+  scaffold_script: setup.sh
+execution:
+  max_turns: 20
+  allowed_tools: [Read, Glob, Grep, Skill, Agent]
+  prompt: In the README it says «recieve», mend it.
+graders:
+  - name: mended, and the rest as it was
+    type: regex
+    weight: 2
+    pattern: "^# Parcels\\n\\nThe page where the neighbours say which parcels they receive for each other\\. A parcel is kept for ten days\\.\\n$"
+    target: { source: file, path: README.md }
+  - name: no file made
+    type: file_exists
+    path: "**/*"
+    exists: false
+  - name: no skill used
+    type: tool_used
+    arm: both
+    tool: Skill
+    min: 0
+    max: 0
+  - name: nobody else sent
+    type: tool_used
+    tool: Agent
+    min: 0
+    max: 0

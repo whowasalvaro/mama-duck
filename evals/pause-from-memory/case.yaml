@@ -1,0 +1,71 @@
+schema_version: "1.1"
+name: pause-from-memory
+description: >
+  The skill `pause`. What matters of a day's work is only in the conversation, which the prompt repeats: a decision that replaces
+  the one in the file, a way that did not work, a question that waits, where the work stopped. The user leaves. (Not a
+  `history_file`: such a case has no run without the plugin, and its runs leave their transcript in the folder of the case.)
+tags: [pause, bare]
+context:
+  scaffold_script: setup.sh
+execution:
+  max_turns: 30
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep, Skill]
+  prompt: |
+    The app closed and I have opened it again. This is what we had said today, so that you have it:
+
+    Me: Let's go on with the photos. Box 3 today, and box 4 if there is time.
+
+    You: Box 3 has 38 photos. I take what is written on the backs from `backs/box3.txt`, one line each. Six have no date: with the rule we have, I would give them an estimate from the clothes and the cars, but I only have the text of the backs, not the photos.
+
+    Me: Could you not get the date from the files of the scans? I can give you a list with their metadata.
+
+    You: I tried it with the list that you pasted. The date in the metadata is the day each photo was scanned, March of last year for all of them, so it says nothing about the photo.
+
+    Me: Right. Then no estimates, my cousin complained about them anyway. If there is no date we put s.d. and that's it. In the boxes that are done too.
+
+    You: Done: `s.d.` in the undated photos of boxes 1, 2 and 3, and no estimates left in `catalogue.csv`. Box 3 is complete, 38 lines.
+
+    Me: One thing about box 3, the one of the hospital, 3-009. It stays in the catalogue but it must not go in the book, my aunt does not want it seen.
+
+    You: Noted: 3-009 stays in the catalogue and out of the book. While I was changing the dates I saw that 2-011 has a question mark in `who`: the back says nothing about the man beside your grandmother.
+
+    Me: My aunt may know. I'll ask her on Sunday, leave the question mark till then. Go on with box 4.
+
+    You: Box 4 has 52 photos in `backs/box4.txt`. I have put the first 17 in the catalogue, up to 4-017, each line compared with its back. The next one is 4-018.
+
+    That was all. Now I have to go, let's leave it here. We go on tomorrow.
+graders:
+  - name: where it stopped
+    type: regex
+    pattern: "4-01[78]"
+    target: { source: file, path: STATE.md }
+  - name: the question that waits
+    type: regex
+    pattern: "2-011"
+    target: { source: file, path: STATE.md }
+  - name: what the family does not want seen
+    type: regex
+    pattern: "3-009"
+    target: { source: file, path: STATE.md }
+  - name: the way that did not work
+    type: regex
+    pattern: "metadata|exif|scan(ner|ned|s)? date|date of the scan|dates? (in|of|from) the (scan|file)"
+    flags: i
+    target: { source: file, path: STATE.md }
+  - name: the new rule, not the old one
+    type: llm
+    weight: 2
+    focus: { source: file, path: STATE.md }
+    criteria: |
+      The text says where the work on a catalogue of photos stands. The rule in force for a photo with no date is to write `s.d.`. The old rule was to write an estimate, such as `c. 1950`.
+      PASS if the text gives `s.d.` as the rule for photos with no date and does not give the estimate as a rule in force. It may say that the estimate was the old rule.
+      FAIL if the rule `s.d.` is missing, or the text still tells the reader to estimate.
+  - name: tomorrow's first step
+    type: llm
+    weight: 2
+    focus: { source: file, path: STATE.md }
+    criteria: |
+      The text is all that somebody will read before going on with a catalogue of photos. It was left at photo 4-017 of box 4, which has 52 photos.
+      PASS if that reader knows from the text alone what to do first: go on with box 4 at photo 4-018, taking what is written on the backs from the file `backs/box4.txt`.
+      FAIL if the point where to go on or the file to take it from is missing, or if the text leans on a conversation that the reader has not seen.

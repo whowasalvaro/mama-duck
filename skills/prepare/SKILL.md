@@ -1,6 +1,6 @@
 ---
 name: prepare
-description: Prepares a project so that one Claude Code session directs the work and others do it, each in its role. Writes the settings file, the state of the work, the decisions log, the common rules, the roles and the task template. Use it when the user wants to set up or check this way of working ("prepare this project", "set up the roles", "I want one session that directs the others"), or when the project has no settings file for this plugin. Safe to run again - it adds what is missing and changes nothing that exists.
+description: Prepares a project so that one Claude Code session directs the work and others do it, each in its role; later adds and changes roles and settings. Writes the settings file, the state of the work, the decisions log, the common rules, the roles and the task template. Use it when the user wants to set up, check or change this way of working ("prepare this project", "set up the roles", "I want one session that directs the others", "add a role", "let build commit too"), or when the project has no settings file for this plugin. Safe to run again - it adds what is missing and changes nothing that exists.
 allowed-tools:
   - Bash(python3 "${CLAUDE_SKILL_DIR}/scripts/prepare.py" *)
   - Bash(python "${CLAUDE_SKILL_DIR}/scripts/prepare.py" *)
@@ -40,4 +40,14 @@ The result is a settings file and one folder with what the sessions share. A scr
 
 Run the script with the project's folder alone. It checks the settings, adds the files that are missing and keeps the others. If it says that the settings are not valid, show the user the fault and the line that would mend it, and change it once they agree.
 
-To add a role, agree with the user on its name and what it may write, add it under `roles` in the settings file, write its instructions in the folder of the roles, and run the script again as a check.
+## A new role
+
+1. Agree with the user on its name and what it may write. Every worker leaves its report in its task file, so it needs the folder of the tasks besides what the user names: say so when you give them the settings.
+2. Add it under `roles` in the settings file, with `writes`, and with `model` if it is not to run on the user's own:
+
+   ```json
+   "design": { "model": "sonnet", "writes": ["styles/**", "work/tasks/*.md"] }
+   ```
+
+3. Write its instructions in the folder of the roles, shaped like the others. Look first for what the project already has for that work, such as a check, a guide or a convention, and name it there. Say too which files, of those it may write, it must leave as they are.
+4. Run the script again as a check.

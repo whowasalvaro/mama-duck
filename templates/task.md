@@ -15,7 +15,7 @@ session: <its id, once it is known>
 
 **Done when:**
 
-1. <a command and what it must print, or a file and what it must say>
+1. <a command and what it must print, or a file and what it must say, with one example worked out>
 
 **Commands:** <what it must run, one by one; «none» if it only reads and writes files>
 

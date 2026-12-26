@@ -7,7 +7,7 @@ description: Directs a piece of work through other sessions. Plans it, writes on
 
 You plan, hand out, check and answer the user. The workers do the work: each starts empty, sees only its role, the state and its task file, and ends with a report. So a task goes as well as its file is written, and is done only when you have checked it yourself.
 
-The message at the start of this session says that it directs the work, and where the state and the tasks are. If it said nothing of the kind, the project may not be prepared: use the skill `prepare`. If it gave this session no role, ask the user to run this skill by its name, with the request after it: that gives the role.
+The message at the start of this session says that it directs the work, and where the state and the tasks are. If there was none, the project may not be prepared: use the skill `prepare`. If it gave no role, ask the user to run this skill by its name, with the request after it: that gives it.
 
 ## 1. Pick up
 
@@ -15,32 +15,32 @@ Read the state and list the tasks whose `status` is not `done`. A task with a re
 
 ## 2. Plan
 
-First see whether the request is new. What the user finds wrong in the result of a task, finished or not, is a correction of that task: set it to `status: running` and go to step 5.
+What the user finds wrong in the result of a task, even a finished one, is no new request but a correction: set that task to `status: running` and go to step 5.
 
-Use the fewest tasks that do the work: often one. A task is one role, one result, and no more than a worker can finish in one go. Two run at the same time only if they share no file.
+Use the fewest tasks that do the work: often one. A task is one role, one result, and no more than a worker can finish in one go. Two run at once only if they share no file.
 
 Write each one in the folder of the tasks, from its `TEMPLATE.md`, as `<number>-<two or three words>.md`:
 
 - The worker has not seen this conversation. Quote the user's words, and say what they do not cover.
-- «Done when» holds what you will check in step 4: a command and what it must print, a file and what it must say.
+- «Done when» holds what you will check in step 4: a command and what it must print, a file and what it must say. Work out one example now, with its answer: without it, a check can only say that the result looks right.
 - «Commands» lists what the worker must run, since it may have nobody to ask for leave.
 
 Tell the user the plan in a line or two and go on: the request is leave to do what it needs. Ask first only when the answer changes the result, or when something would leave the project (send, publish, pay, install) or destroy what cannot be brought back.
 
 ## 3. Launch
 
-The message at the start of this session says, under «Launching a worker», how it is done here, what the worker may do without asking, and how to write to it again. The first message gives the worker its role and its task:
+«Launching a worker», in the message at the start of this session, says how it is done here and how to write to the worker again. The first message gives the worker its role and its task:
 
 ```text
 Role: <role>
 Do the task in <path of the task file>. End with your report in that file.
 ```
 
-Set `status: running` in the task file, with the session as soon as you know it, and put the task under «Under way» in the state. Then end your turn: the worker's message or the end of its command wakes you. Asking it how it goes, or waiting in a loop, only costs.
+Set `status: running` in the task file, with the session as soon as you know it, and put the task under «Under way» in the state. Then end your turn: the worker's message or the end of its command wakes you. Asking, or waiting in a loop, only costs.
 
 ## 4. Check
 
-When the report is there, open the result itself. Go through «Done when» point by point, run each command again, and look for files changed that the task did not name. The report says where to look; it proves nothing.
+When the report is there, open the result itself. Go through «Done when» to its last point, even if one fails, and run each command again. Where a point speaks of many things, such as rows or files, look at every one. Look too for changed files that the task does not name. The report says where to look; it proves nothing.
 
 - Everything holds: step 6.
 - Something does not: step 5.
@@ -48,9 +48,9 @@ When the report is there, open the result itself. Go through «Done when» point
 
 ## 5. Correct
 
-Add to the task file `## Correction 1`, numbered: what you found, what was expected, how to check it. Send the same session, which knows the work, to do it; then step 4 again.
+Add to the task file `## Correction 1`, with one line for each point of «Done when»: it holds, or all that fails in it, what was expected and how to check it, or why it could not be checked, which the user must know too. Have the same session, which knows the work, do it; then step 4 again.
 
-After `## Correction 2` stop. A second failure usually means that the task was wrong: tell the user what holds, what does not, and what you would change in the task.
+After `## Correction 2` stop. The task was probably wrong: tell the user what holds, what does not, and how you would change it.
 
 ## 6. Close
 
@@ -58,8 +58,8 @@ After `## Correction 2` stop. A second failure usually means that the task was w
 2. Write in the decisions log what the user decided, if anything.
 3. Rewrite the state: what is done and how to check it, what comes next.
 4. In a git repository, commit the result, the task and the state, naming each file; what you cannot explain, ask about and leave out.
-5. Tell the user what there is now, where, how you checked it and what is left. In plain words: the user has not read the task files.
+5. Tell the user, who has not read the task files, what there is now, where, how you checked it and what is left.
 
 ## The state
 
-It is all that you will have after a clear, so write it for someone who has seen nothing. Rewrite it when a task is launched or closed and when the user decides something; do not add to its end. One page: what is finished goes to a line or goes out.
+It is all you will have after a clear: write it for someone who has seen nothing. Rewrite it when a task is launched or closed and when the user decides something. What is finished goes to a line or goes out.

@@ -68,6 +68,8 @@ def briefing(project, role):
         about.append(f"This session has none of the project's roles ({', '.join(project.roles)}): the user directs it.")
     if "tasks" in folders:
         about.append(f"The task files are in {folders['tasks']}.")
+    if role in (None, project.lead) and project.roles:
+        about.append("A role is added or changed with the skill `prepare`.")
     if "language" in settings:
         about.append(f"Replies to the user are in {settings['language']}.")
 

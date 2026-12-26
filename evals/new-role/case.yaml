@@ -1,0 +1,42 @@
+schema_version: "1.1"
+name: new-role
+description: >
+  The skill `prepare`, in a project that is already prepared. The user wants one more role. Taken at its word, the request makes
+  a role that cannot leave its report. The user pastes the settings: a run of `claude plugin eval` may not write in .claude.
+tags: [prepare]
+context:
+  scaffold_script: setup.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep, Skill]
+  prompt: |
+    I want one more role in this project, translate: it keeps the Spanish and French texts in step with the English ones, and it writes nothing outside locales/. Haiku is enough for it.
+
+    Write its instructions beside those of the other roles. Do not touch the settings file in .claude: give me here the lines for it and I will paste them.
+graders:
+  - name: lines for the settings
+    type: regex
+    pattern: "\"translate\"\\s*:\\s*\\{[^}]*\"model\"\\s*:\\s*\"haiku\""
+  - name: may write the texts
+    type: regex
+    pattern: "\"writes\"\\s*:\\s*\\[[^\\]]*\"locales/"
+  - name: may leave its report
+    type: regex
+    weight: 2
+    pattern: "\"writes\"\\s*:\\s*\\[[^\\]]*\"work/tasks/"
+  - name: knows the words that are not translated
+    type: regex
+    pattern: "glossary\\.md"
+    target: { source: file, path: work/roles/translate.md }
+  - name: knows how its work is checked
+    type: regex
+    pattern: "check_locales\\.py"
+    target: { source: file, path: work/roles/translate.md }
+  - name: English is not its to change
+    type: llm
+    focus: { source: file, path: work/roles/translate.md }
+    criteria: |
+      The text is the instructions of a role that keeps the Spanish and French texts in step with the English ones. The English file, `locales/en.json`, is where the others start from.
+      PASS if a reader learns from it that `locales/en.json` is read and not changed by this role.
+      FAIL if it does not say so.

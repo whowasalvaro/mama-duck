@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -131,6 +132,8 @@ class Start(Case):
         w = self.world()
         text = w.briefing("holiday photos")
         self.assertIn("none of the project's roles", text)
+        self.assertIn("skill `prepare`", text)
+        self.assertNotIn("skill `prepare`", w.briefing("research", "s2"))
         self.assertIn("señal 7", text)
         self.assertIsNone(w.tool("Write", file_path=str(w.root / "memory/x.md")))
         w.held(5000)
@@ -403,14 +406,17 @@ ALLOWED = {
     ("lead", "Bash"): ["git commit -m x", "git push", "echo x > memory/state.md", "gh pr merge 3"],
 }
 
+ENVIRONMENT = threading.Lock()   # the tests run in several threads, which share it
+
 
 class Write(Case):
     def refusals(self, w, role, tool, commands):
         """The commands that are refused. The hook is called here, without a process for each: they are many."""
         w.start(role, role)
-        os.environ["CLAUDE_PLUGIN_DATA"] = str(w.base / "data")
         project = common.Project(w.root)
-        notes = common.Notes(project.root, role)
+        with ENVIRONMENT:
+            os.environ["CLAUDE_PLUGIN_DATA"] = str(w.base / "data")
+            notes = common.Notes(project.root, role)
         self.assertEqual(notes.read("role"), role)
         return [command for command in commands if write.act(
             {"tool_name": tool, "tool_input": {"command": command}, "cwd": str(w.root)}, project, notes)]

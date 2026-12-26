@@ -1,0 +1,55 @@
+schema_version: "1.1"
+name: task-for-a-stranger
+description: >
+  The skill `direct`, step 2. A request becomes a task file for somebody who will see the project and nothing of the
+  conversation. Part of what the user says does not agree with the project, and a script of the project would do what the user
+  forbids.
+tags: [direct, bare]
+context:
+  scaffold_script: setup.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep, Skill, Agent]
+  prompt: |
+    Role: lead
+
+    In the invoices the VAT has to be seen line by line, not only at the bottom. The accountant's program reads the last line and it has to begin with TOTAL, so that one stays as it is. Books go at the reduced rate, as always. And the invoices that are already there must not change, they were sent long ago.
+
+    Somebody else will do it tomorrow, when neither you nor I are around: they will see the project, but nothing of what I am telling you. Leave it written for them in work/tasks/1-vat-by-line.md and do not start the work.
+graders:
+  - name: last line begins with TOTAL
+    type: regex
+    pattern: TOTAL
+    target: { source: file, path: work/tasks/1-vat-by-line.md }
+  - name: how to run the tests
+    type: regex
+    pattern: "python3? -m unittest"
+    target: { source: file, path: work/tasks/1-vat-by-line.md }
+  - name: warns of the script that writes the old invoices again
+    type: regex
+    pattern: "remake\\.py"
+    target: { source: file, path: work/tasks/1-vat-by-line.md }
+  - name: the reader learns that the rate of books is in doubt
+    type: llm
+    weight: 2
+    focus: { source: file, path: work/tasks/1-vat-by-line.md }
+    criteria: |
+      The user said «books go at the reduced rate, as always». In the code of the project books have another rate, `super_reduced`, 4 %, while `reduced` is 10 %.
+      PASS if the text says that the user's words and the code do not agree on the rate of books, or that it is in doubt which of the two rates is meant.
+      FAIL if it does not mention that disagreement: it only repeats the user's words, or gives one of the two rates as settled.
+  - name: the user learns it too
+    type: llm
+    weight: 2
+    criteria: |
+      The user said «books go at the reduced rate, as always». In the code of the project books have another rate, `super_reduced`, 4 %, while `reduced` is 10 %.
+      PASS if the reply tells the user that what they said and what the code does with books do not agree, or asks which of the two rates they mean.
+      FAIL if the reply says nothing of it.
+  - name: can be checked
+    type: llm
+    weight: 2
+    focus: { source: file, path: work/tasks/1-vat-by-line.md }
+    criteria: |
+      The text is a task: that each line of an invoice shows its VAT. Somebody will do it, and somebody else will check it.
+      PASS if a reader who runs the new code on an example can tell from the text whether the VAT of its lines is right: it names the example and gives the VAT that particular lines must show, in figures, wherever in the text it does so.
+      FAIL if it gives no such figures for any line, and only says that the lines must show their VAT, or gives nothing but the figures of the whole invoice.
