@@ -14,6 +14,7 @@ function world(on: any, { settings = LIMIT as unknown, tokens = 5000 } = {}) {
     calls: [] as string[],
     prompts: [] as string[],
     toasts: [] as string[],
+    startSays: '', // what the start hook of this plugin answers, after its name
   }
   on('plugin.register', (_: any, e: any, next: any) => {
     w.name = e.name
@@ -43,9 +44,10 @@ function world(on: any, { settings = LIMIT as unknown, tokens = 5000 } = {}) {
   on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
   on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
   on('classic.Stop', () => ({}))
+  on('classic.SessionStart', () => ({ additionalContext: [`${w.name}: ${w.startSays}`] }))
   on('tool.call', (_: any, e: any) => {
     const target = e.file_path ?? e.command
-    if (e.tool !== 'Read' && target.endsWith('/project/STATE.md')) w.version += 1
+    if (e.tool !== 'Read' && /\/project\/(STATE|states\/research)\.md$/.test(target)) w.version += 1
     return { result: {} }
   })
   return w
@@ -123,6 +125,30 @@ test('says that the settings file is not valid', async ($, on) => {
   const w = world(on, { settings: '{ state' })
   await playTurn($)
   expect(w.toasts[0]).toContain('not valid')
+})
+
+test('says it once in a session, not in every turn', async ($, on) => {
+  const w = world(on, { settings: { clearAt: 1000 } })
+  await playTurn($)
+  await playTurn($, { id: 't2' })
+  expect(w.toasts).toHaveLength(1)
+})
+
+test('is silent when the start hook has already said it', async ($, on) => {
+  const w = world(on, { settings: '{ state' })
+  w.startSays = 'its settings file is not valid, so it does nothing here: it is not JSON.'
+  await $.classic.SessionStart({ source: 'startup' })
+  await playTurn($)
+  expect(w.toasts).toEqual([])
+})
+
+test('a role with a state file of its own is cleared and goes on from that file', async ($, on) => {
+  const roles = { lead: { writes: ['**'] }, research: { writes: ['notes/**'], state: 'states/research.md' } }
+  const w = world(on, { settings: { ...LIMIT, lead: 'lead', roles } })
+  await playTurn($, { call: write('/project/states/research.md') })
+  await w.clock.advance(5000)
+  expect(w.calls).toEqual(['clear'])
+  expect(w.prompts[0]).toContain('Read states/research.md now')
 })
 
 test('a save counts for its own turn only', async ($, on) => {

@@ -1,17 +1,18 @@
 // Clears a long session at the end of a turn that saved the project's state,
 // then starts it again from that state.
 //
-// A project opts in with .claude/<name of this plugin>.json:
-//   { "state": "STATE.md", "clearAt": 200000, "cancelSeconds": 10 }
-// `state` is the file that says where the work stands, from the project's root.
-// The other two are optional. Without the file this module does nothing.
+// A project opts in with .claude/<name of this plugin>.json; settings.schema.json
+// says what it holds. This module uses `state`, the file that says where the work
+// stands, and the `state` that a role may have of its own; `clearAt` and
+// `cancelSeconds`. Without the file it does nothing.
 
 const CLEAR_AT = 200_000 // tokens in the context
 const CANCEL_SECONDS = 10
 
-let turn = null // the main loop's turn: its id, the project, what it saved
+let turn = null // the main loop's turn: its id, the project, the state it saved
 let pending = null // the clear that is waiting out its margin
 let isJustCleared = false
+let isFaultTold = false // the user knows that the settings file is not valid
 let floor = 0 // tokens the session held right after this module cleared it
 
 async function readProject($) {
@@ -28,19 +29,20 @@ async function readProject($) {
   } catch {
     settings = null
   }
-  const { state, clearAt = CLEAR_AT, cancelSeconds = CANCEL_SECONDS } = settings ?? {}
-  if (typeof state !== 'string' || !state.trim() || !(clearAt > 0) || !(cancelSeconds >= 0)) {
-    $.ui.toast(`${$.plugin.name}: its settings file is not valid, so nothing will be cleared.`)
+  const { state, roles, clearAt = CLEAR_AT, cancelSeconds = CANCEL_SECONDS } = settings ?? {}
+  const files = [state, ...Object.values(roles ?? {}).map(role => role?.state ?? state)]
+  const isValid = files.every(file => typeof file === 'string' && file.trim())
+  if (!isValid || !(clearAt > 0) || !(cancelSeconds >= 0)) {
+    if (!isFaultTold) $.ui.toast(`${$.plugin.name}: its settings file is not valid, so nothing will be cleared.`)
+    isFaultTold = true
     return null
   }
-  const isAbsolute = /^([a-z]:)?[\\/]/i.test(state)
-  return {
-    state,
-    path: isAbsolute ? state : `${root}/${state}`,
-    fileName: state.split(/[\\/]/).pop(),
-    clearAt,
-    cancelSeconds,
-  }
+  const states = [...new Set(files)].map(file => ({
+    file,
+    path: /^([a-z]:)?[\\/]/i.test(file) ? file : `${root}/${file}`,
+    fileName: file.split(/[\\/]/).pop(),
+  }))
+  return { states, clearAt, cancelSeconds }
 }
 
 async function stamp($, path) {
@@ -70,18 +72,18 @@ function cancel($) {
 }
 
 // Decides, as a turn ends, whether the session is to be cleared.
-async function considerClearing($, { project, isSaved, running }, reason) {
+async function considerClearing($, { project, saved, running }, reason) {
   await measureFloor($)
   // `running` stays null when the engine did not say what runs: no clear then.
-  if (reason !== 'answer' || !isSaved || running?.length !== 0) return
+  if (reason !== 'answer' || !saved || running?.length !== 0) return
   const tokens = await tokensHeld($)
   if (tokens < project.clearAt) return
   if (floor >= project.clearAt) {
     $.ui.toast(`${$.plugin.name}: not cleared. Once cleared it still held ${floor} tokens, over clearAt.`)
     return
   }
-  const clear = { project, tokens }
-  clear.timer = $.clock.after(project.cancelSeconds * 1000, () => {
+  const clear = { saved, tokens, seconds: project.cancelSeconds }
+  clear.timer = $.clock.after(clear.seconds * 1000, () => {
     if (pending !== clear) return
     clearAndGoOn($, clear).catch(error =>
       $.ui.toast(`${$.plugin.name}: the session was not cleared. ${error.message}`),
@@ -91,7 +93,7 @@ async function considerClearing($, { project, isSaved, running }, reason) {
   $.ui.invalidate('ui.render')
 }
 
-async function clearAndGoOn($, { project, tokens }) {
+async function clearAndGoOn($, { saved, tokens }) {
   pending = null
   $.ui.invalidate('ui.render')
   const { state } = await $.session.info()
@@ -101,30 +103,42 @@ async function clearAndGoOn($, { project, tokens }) {
   await $.prompt.submit({
     text:
       `This session was cleared automatically: its context had reached ${tokens} tokens. ` +
-      `Read ${project.state} now and go on with the work that it says comes next. ` +
+      `Read ${saved} now and go on with the work that it says comes next. ` +
       'If it names no next work, say so and wait.',
   })
 }
 
 export function register(on) {
+  // When the settings are not valid the start hook says so: once is enough.
+  on('classic.SessionStart', async ($, e, next) => {
+    const result = await next(e)
+    const told = result?.additionalContext ?? []
+    if (told.some(text => text.startsWith(`${$.plugin.name}: its settings file is not valid`))) isFaultTold = true
+    return result
+  })
+
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       cancel($)
-      turn = { id: e.turnId, project: await readProject($), isSaved: false, running: null }
+      turn = { id: e.turnId, project: await readProject($), saved: null, running: null }
     }
     return next(e)
   })
 
-  // Only a call of this session that names the state file and changes it counts
-  // as saving: another session may write the same file while this one works.
+  // Only a call of this session that names a state file and changes it counts as
+  // saving: another session may write the same file while this one works.
   on('tool.call', async ($, e, next) => {
     const current = turn
     if (!current?.project || e.agentId !== undefined) return next(e)
     await measureFloor($)
-    if (!JSON.stringify(e).includes(current.project.fileName)) return next(e)
-    const before = await stamp($, current.project.path)
+    const call = JSON.stringify(e)
+    const named = current.project.states.filter(state => call.includes(state.fileName))
+    const before = []
+    for (const { path } of named) before.push(await stamp($, path))
     const result = await next(e)
-    if ((await stamp($, current.project.path)) !== before) current.isSaved = true
+    for (const [i, { file, path }] of named.entries()) {
+      if ((await stamp($, path)) !== before[i]) current.saved = file
+    }
     return result
   })
 
@@ -149,10 +163,10 @@ export function register(on) {
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
     if (!pending) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
-    const { project, tokens } = pending
+    const { saved, tokens, seconds } = pending
     const text =
-      `${tokens} tokens, state saved: clearing in ${project.cancelSeconds} s, ` +
-      `then going on from ${project.state}. Any message cancels.`
+      `${tokens} tokens, state saved: clearing in ${seconds} s, ` +
+      `then going on from ${saved}. Any message cancels.`
     return h(
       Box,
       { gap: 'sm' },

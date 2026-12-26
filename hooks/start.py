@@ -1,0 +1,92 @@
+"""At every start, clear and compaction, gives the session its role and the state of the work.
+
+The role is the session's title: `claude --name <role>`, or the title of the session in the desktop app. The app may give
+the title only after the first message, so a first message that opens with the line `Role: <role>` names it too. That is
+why this hook also runs on each message: a session that learns its role late still gets it.
+"""
+import json
+import os
+import re
+
+from common import run
+
+ROOM = 9_500   # Claude Code cuts what a hook adds at 10,000 characters
+FROM_SESSION = "<cross-session-message"
+ROLE_LINE = re.compile(rf"\s*(?:{FROM_SESSION}[^>]*>\s*)?Role:\s*([\w.-]+)", re.I)
+
+
+def fitted(text, room, file):
+    """The text, or its beginning, cut before a heading, with a line that says where the rest is."""
+    if len(text) <= room:
+        return text
+    cut = text.rfind("\n#", 1, room)
+    return f"{text[:cut if cut > 0 else room].rstrip()}\n\n(Cut here for its length. The rest is in {file}.)"
+
+
+def content(project, file):
+    try:
+        with open(os.path.join(project.root, file), encoding="utf-8-sig", errors="replace") as opened:
+            return opened.read().strip()
+    except OSError:
+        return None
+
+
+def briefing(project, role):
+    """What the session is told: its role, the rules that the hooks enforce, and the state."""
+    settings, folders = project.settings, project.settings.get("folders", {})
+    about, duty, duty_file = [], None, None
+    if role:
+        about.append(f"The role of this session is `{role}`.")
+        about.append("It directs the work of the other sessions." if role == project.lead else
+                     f"The session `{project.lead}` directs the work, and gets one message when a task of this session ends.")
+        about.append(f"It may write in: {', '.join(project.roles[role]['writes'])}.")
+        if role not in project.commits:
+            about.append(f"The git repository is changed only by: {', '.join(project.commits)}.")
+        if "roles" in folders:
+            duty_file = f"{folders['roles'].strip('/')}/{role}.md"
+            duty = content(project, duty_file)
+            about.append(f"Its instructions are in {duty_file}{', below' if duty else ', which does not exist yet'}.")
+    elif project.roles:
+        about.append(f"This session has none of the project's roles ({', '.join(project.roles)}): the user directs it.")
+    if "tasks" in folders:
+        about.append(f"The task files are in {folders['tasks']}.")
+    if "language" in settings:
+        about.append(f"Replies to the user are in {settings['language']}.")
+
+    state_file = project.state_of(role) or settings["state"]
+    state = content(project, state_file)
+    parts = [" ".join([f"[{project.name}]", *about])]
+    room = ROOM - len(parts[0]) - 300   # what joins the parts
+    if duty:
+        parts.append("## Role\n\n" + fitted(duty, room - min(len(state or ""), room // 2), duty_file))
+        room -= len(parts[-1])
+    parts.append(f"## State of the work ({state_file})\n\n{fitted(state, room, state_file)}" if state else
+                 f"The state of the work goes in {state_file}, which is empty or does not exist yet.")
+    return "\n\n".join(parts)
+
+
+def act(event, project, notes):
+    name, prompt, title = event["hook_event_name"], event.get("prompt", ""), event.get("session_title")
+    is_start = name == "SessionStart"
+    if FROM_SESSION in prompt[:200] or is_start and event.get("source") != "compact":
+        notes.write("owes")   # a task comes: the session that directs the work will want to know how it ends
+
+    known, line = notes.read("role"), ROLE_LINE.match(prompt)
+    role = next((r for r in (title, known, line and line[1]) if r in project.roles), None)
+    if not is_start and role == known:
+        return None
+    if role:
+        notes.write("role", role)
+    if role and role == project.lead:
+        socket = os.environ.get("CLAUDE_CODE_MESSAGING_SOCKET")
+        notes.lead.parent.mkdir(parents=True, exist_ok=True)
+        notes.lead.write_text(json.dumps({"address": f"uds:{socket}" if socket else role,
+                                          "host": os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")}), "utf-8")
+    answer = {"hookEventName": name, "additionalContext": briefing(project, role)}
+    if role and role != title:
+        answer["sessionTitle"] = role   # so that the role outlives a clear
+    return {"hookSpecificOutput": answer}
+
+
+if __name__ == "__main__":
+    run(act)

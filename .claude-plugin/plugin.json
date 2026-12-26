@@ -1,6 +1,6 @@
 {
   "name": "plugin-draft",
-  "version": "0.1.0",
-  "description": "Clears a long session once its state is saved, and goes on from that state",
+  "version": "0.2.0",
+  "description": "Gives each session its role and the state of the work, keeps it to what its role may write, and clears it once its state is saved",
   "license": "MIT"
 }

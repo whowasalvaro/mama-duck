@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Settings of a project that uses this plugin",
+  "description": "The file .claude/<name of the plugin>.json, in the project's root. Without it the plugin does nothing. Paths are written from the root, with /.",
+  "type": "object",
+  "required": ["state"],
+  "additionalProperties": false,
+  "dependentRequired": { "roles": ["lead"], "lead": ["roles"], "commits": ["roles"] },
+  "properties": {
+    "$schema": { "type": "string" },
+    "state": {
+      "type": "string", "minLength": 1,
+      "description": "The file that says where the work stands. Every session starts from it, and a cleared session goes on from it."
+    },
+    "warnAt": {
+      "type": "integer", "minimum": 1,
+      "description": "Tokens in the context from which the session is asked, once, to save its state. Three quarters of clearAt if left out."
+    },
+    "clearAt": {
+      "type": "integer", "minimum": 1,
+      "description": "Tokens in the context from which the session is cleared once its state is saved. 200000 if left out."
+    },
+    "cancelSeconds": {
+      "type": "integer", "minimum": 0,
+      "description": "Seconds the user has to cancel a clear. 10 if left out."
+    },
+    "language": {
+      "type": "string", "minLength": 1,
+      "description": "The language of the replies to the user, such as Spanish."
+    },
+    "folders": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "roles": {
+          "type": "string", "minLength": 1,
+          "description": "Where the instructions of each role are, one file per role: <role>.md."
+        },
+        "tasks": {
+          "type": "string", "minLength": 1,
+          "description": "Where the task files are."
+        }
+      }
+    },
+    "lead": {
+      "type": "string", "minLength": 1,
+      "description": "The role that directs the work. The others report to its session."
+    },
+    "commits": {
+      "type": "array", "items": { "type": "string", "minLength": 1 },
+      "description": "The roles that may change the git repository. Only the lead if left out."
+    },
+    "roles": {
+      "type": "object",
+      "description": "The roles, by name. A session takes the role whose name is its title.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["writes"],
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "type": "string", "minLength": 1,
+            "description": "The model its sessions are started with, such as sonnet."
+          },
+          "writes": {
+            "type": "array", "items": { "type": "string", "minLength": 1 },
+            "description": "What it may write, as patterns: notes/** is a folder and all in it, * stops at a /, ! takes away. Its own state file is always included. Files outside the project are not checked."
+          },
+          "state": {
+            "type": "string", "minLength": 1,
+            "description": "Its own state file. Left out, it is the project's, if the role may write it; a role with neither is never asked to save."
+          }
+        }
+      }
+    }
+  }
+}

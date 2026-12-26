@@ -1,1 +1,26 @@
-{ "modules": ["./clear.js"] }
+{
+  "modules": ["./clear.js"],
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "shell": "bash", "command": "hook=start; . \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\"", "timeout": 30 }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "shell": "bash", "command": "hook=start; . \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\"", "timeout": 30 }] }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|Monitor|mcp__terminal__run_in_terminal",
+        "hooks": [{ "type": "command", "shell": "bash", "command": "hook=write; . \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\"", "timeout": 30, "onFailure": "continue" }]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "SendMessage|mcp__ccd_session_mgmt__send_message",
+        "hooks": [{ "type": "command", "shell": "bash", "command": "hook=end; . \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\"", "timeout": 30 }]
+      }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "shell": "bash", "command": "hook=end; . \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\"", "timeout": 30 }] }
+    ]
+  }
+}
