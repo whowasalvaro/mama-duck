@@ -2,17 +2,26 @@
 
 The role is the session's title: `claude --name <role>`, or the title of the session in the desktop app. The app may give
 the title only after the first message, so a first message that opens with the line `Role: <role>` names it too. That is
-why this hook also runs on each message: a session that learns its role late still gets it.
+why this hook also runs on each message: a session that learns its role late still gets it. A session where the user runs
+the skill `direct` by its name, with no role yet, is the one that directs the work.
 """
 import json
 import os
 import re
 
-from common import run
+from common import PLUGIN, run
 
 ROOM = 9_500   # Claude Code cuts what a hook adds at 10,000 characters
 FROM_SESSION = "<cross-session-message"
-ROLE_LINE = re.compile(rf"\s*(?:{FROM_SESSION}[^>]*>\s*)?Role:\s*([\w.-]+)", re.I)
+ROLE_LINE = re.compile(rf"\s*(?:{FROM_SESSION}[^>]*>\s*)?Role:\s*([\w.-]*\w)", re.I)
+
+
+def role_named(project, prompt):
+    """The role that a message gives to a session that has none, or None."""
+    if re.match(rf"\s*/({re.escape(project.name)}:)?direct(\s|$)", prompt):
+        return project.lead
+    line = ROLE_LINE.match(prompt)
+    return line and line[1]
 
 
 def fitted(text, room, file):
@@ -31,13 +40,22 @@ def content(project, file):
         return None
 
 
+def launching():
+    """How the session that directs starts the others: with the tools of the desktop app, or from the command line. It is given
+    here because Claude would have to ask before it reads a file of the plugin."""
+    place = "app" if os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") else "terminal"
+    return (PLUGIN / "skills" / "direct" / "references" / f"{place}.md").read_text("utf-8").strip()
+
+
 def briefing(project, role):
     """What the session is told: its role, the rules that the hooks enforce, and the state."""
     settings, folders = project.settings, project.settings.get("folders", {})
     about, duty, duty_file = [], None, None
     if role:
         about.append(f"The role of this session is `{role}`.")
-        about.append("It directs the work of the other sessions." if role == project.lead else
+        others = [f"`{name}`" + (f" (model {rule['model']})" if "model" in rule else "")
+                  for name, rule in project.roles.items() if name != role]
+        about.append(f"It directs the work of the other sessions, in the roles {', '.join(others) or '(none yet)'}." if role == project.lead else
                      f"The session `{project.lead}` directs the work, and gets one message when a task of this session ends.")
         about.append(f"It may write in: {', '.join(project.roles[role]['writes'])}.")
         if role not in project.commits:
@@ -57,6 +75,9 @@ def briefing(project, role):
     state = content(project, state_file)
     parts = [" ".join([f"[{project.name}]", *about])]
     room = ROOM - len(parts[0]) - 300   # what joins the parts
+    if role and role == project.lead:
+        parts.append(launching())
+        room -= len(parts[-1])
     if duty:
         parts.append("## Role\n\n" + fitted(duty, room - min(len(state or ""), room // 2), duty_file))
         room -= len(parts[-1])
@@ -71,8 +92,8 @@ def act(event, project, notes):
     if FROM_SESSION in prompt[:200] or is_start and event.get("source") != "compact":
         notes.write("owes")   # a task comes: the session that directs the work will want to know how it ends
 
-    known, line = notes.read("role"), ROLE_LINE.match(prompt)
-    role = next((r for r in (title, known, line and line[1]) if r in project.roles), None)
+    known = notes.read("role")
+    role = next((r for r in (title, known, role_named(project, prompt)) if r in project.roles), None)
     if not is_start and role == known:
         return None
     if role:

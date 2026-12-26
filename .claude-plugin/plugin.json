@@ -1,6 +1,6 @@
 {
   "name": "plugin-draft",
-  "version": "0.2.0",
-  "description": "Gives each session its role and the state of the work, keeps it to what its role may write, and clears it once its state is saved",
+  "version": "0.3.0",
+  "description": "One session directs the work and others do it: each gets its role and the state of the work, writes only what its role may, and is cleared once its state is saved",
   "license": "MIT"
 }

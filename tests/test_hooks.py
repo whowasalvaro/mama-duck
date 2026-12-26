@@ -115,9 +115,17 @@ class Start(Case):
                 self.assertIn(part, text, source)
             self.assertIn("states/research.md, which is empty or does not exist yet", text)
         text = w.briefing("lead", "s0")
-        self.assertIn("It directs the work", text)
+        self.assertIn("It directs the work of the other sessions, in the roles `research` (model sonnet), `builder`, `reader`.", text)
         self.assertIn("The pump is señal 7.", text)
         self.assertIn("roles/lead.md, which does not exist yet", text)
+
+    def test_the_session_that_directs_is_told_how_to_launch_the_others_where_it_runs(self):
+        w = self.world()
+        self.assertIn("claude -p", w.briefing("lead", "s0"))
+        in_app = w.briefing("lead", "s0", env={"CLAUDE_CODE_HOST_SESSION_ID": "local_lead"})
+        self.assertIn("start_session", in_app)
+        self.assertNotIn("claude -p", in_app)
+        self.assertNotIn("Launching", w.briefing("research"))
 
     def test_a_session_without_a_role_is_the_users(self):
         w = self.world()
@@ -140,6 +148,24 @@ class Start(Case):
         w.start(session="s2")
         late = w.hook("UserPromptSubmit", "s2", prompt="Go on.", session_title="builder")["hookSpecificOutput"]
         self.assertIn("`builder`", late["additionalContext"])
+
+    def test_a_role_on_the_line_of_the_task(self):
+        w = self.world()
+        w.start()
+        self.assertIn("`research`", str(w.hook("UserPromptSubmit", prompt="Role: research. Look up pumps.")))
+
+    def test_the_session_where_the_user_runs_the_directing_skill_directs(self):
+        w = self.world()
+        for session, typed in (("s1", f"/{NAME}:direct Mend the pump."), ("s2", "/direct")):
+            w.start(session=session)
+            given = w.hook("UserPromptSubmit", session, prompt=typed)["hookSpecificOutput"]
+            self.assertIn("It directs the work", given["additionalContext"])
+            self.assertEqual(given["sessionTitle"], "lead")
+        for session, typed in (("s3", "/directory"), ("s4", "/other:direct"), ("s5", "Please /direct this")):
+            w.start(session=session)
+            self.assertIsNone(w.hook("UserPromptSubmit", session, prompt=typed), typed)
+        w.start("research", "s6")
+        self.assertIsNone(w.hook("UserPromptSubmit", "s6", prompt="/direct", session_title="research"), "a worker stays one")
 
     def test_the_title_rules_and_a_message_cannot_change_a_role(self):
         w = self.world()
