@@ -1,0 +1,189 @@
+import { expect, mock, test } from 'claude-code/testing'
+
+const LIMIT = { state: 'STATE.md', clearAt: 1000, cancelSeconds: 5 }
+
+// A session whose hooks here stand for the engine. `settings: null` is a
+// project without the plugin's settings file.
+function world(on: any, { settings = LIMIT as unknown, tokens = 5000 } = {}) {
+  const clock = mock.clock(on)
+  const w = {
+    name: '', // the plugin's, from its manifest
+    clock,
+    tokens,
+    version: 1,
+    calls: [] as string[],
+    prompts: [] as string[],
+    toasts: [] as string[],
+  }
+  on('plugin.register', (_: any, e: any, next: any) => {
+    w.name = e.name
+    return next(e)
+  })
+  on('session.root', () => ({ value: '/project' }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: w.tokens, window: 200000 }, rateLimits: [] } }))
+  on('session.info', () => ({ value: { transcriptPath: '', state: { status: 'idle' } } }))
+  on('fs.read', (_: any, e: any) => {
+    const path = e.path.replaceAll('\\', '/')
+    if (settings === null || !path.endsWith(`/project/.claude/${w.name}.json`)) return { deny: 'ENOENT' }
+    return { value: typeof settings === 'string' ? settings : JSON.stringify(settings) }
+  })
+  on('fs.stat', () => ({ value: { kind: 'file', size: 10, mtimeMs: w.version, isLink: false } }))
+  on('ui.toast', (_: any, e: any) => {
+    w.toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('command.run', (_: any, e: any) => {
+    w.calls.push(e.command)
+    return { text: '' }
+  })
+  on('prompt.submit', (_: any, e: any) => {
+    w.prompts.push(e.text)
+    return { text: e.text }
+  })
+  on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
+  on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
+  on('classic.Stop', () => ({}))
+  on('tool.call', (_: any, e: any) => {
+    const target = e.file_path ?? e.command
+    if (e.tool !== 'Read' && target.endsWith('/project/STATE.md')) w.version += 1
+    return { result: {} }
+  })
+  return w
+}
+
+type Turn = { call?: object | null; running?: unknown[]; reason?: string; agentId?: string; id?: string }
+
+const write = (path: string) => ({ tool: 'Write', file_path: path, content: 'x' })
+
+async function playTurn($: any, { call = write('/project/STATE.md'), running = [], reason = 'answer', agentId, id = 't1' }: Turn = {}) {
+  await $.turn.start({ text: 'go', turnId: id })
+  if (call) await $.tool.call({ ...call, ...(agentId && { agentId }) })
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: running })
+  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: reason === 'aborted', turnId: id, reason })
+}
+
+test('clears and goes on, once the margin is over', async ($, on) => {
+  const w = world(on)
+  await playTurn($)
+  await w.clock.advance(4999)
+  expect(w.calls).toEqual([])
+  await w.clock.advance(1)
+  expect(w.calls).toEqual(['clear'])
+  expect(w.prompts).toHaveLength(1)
+  expect(w.prompts[0]).toContain('STATE.md')
+})
+
+test('a shell command that writes the state counts as saving it', async ($, on) => {
+  const w = world(on)
+  await playTurn($, { call: { tool: 'Bash', command: 'echo done > /project/STATE.md' } })
+  await w.clock.advance(5000)
+  expect(w.calls).toEqual(['clear'])
+})
+
+test('uses 200,000 tokens and 10 seconds when the settings name neither', async ($, on) => {
+  const w = world(on, { settings: { state: 'STATE.md' }, tokens: 199_999 })
+  await playTurn($)
+  await w.clock.advance(60_000)
+  expect(w.calls).toEqual([])
+  w.tokens = 200_000
+  await playTurn($, { id: 't2' })
+  await w.clock.advance(9_999)
+  expect(w.calls).toEqual([])
+  await w.clock.advance(1)
+  expect(w.calls).toEqual(['clear'])
+})
+
+const REFUSALS: [string, Parameters<typeof world>[1], Turn][] = [
+  ['the project has no settings file', { settings: null }, {}],
+  ['the settings file is not JSON', { settings: '{ state' }, {}],
+  ['the settings name no state file', { settings: { clearAt: 1000 } }, {}],
+  ['the context is below the threshold', { tokens: 999 }, {}],
+  ['the turn saved nothing', {}, { call: null }],
+  ['the turn saved another file', {}, { call: write('/project/notes.txt') }],
+  ['the turn saved a file of the same name elsewhere', {}, { call: write('/project/old/STATE.md') }],
+  ['the turn only read the state', {}, { call: { tool: 'Read', file_path: '/project/STATE.md' } }],
+  ['a subagent wrote the state', {}, { agentId: 'a1' }],
+  ['a command is running', {}, { running: [{ id: 'b1', type: 'shell', status: 'running', description: 'sleep' }] }],
+  ['a subagent is running', {}, { running: [{ id: 'a1', type: 'subagent', status: 'running', description: 'look' }] }],
+  ['the user interrupted the turn', {}, { reason: 'aborted' }],
+  ['the turn ended in an error', {}, { reason: 'error' }],
+]
+
+for (const [why, setup, turn] of REFUSALS) {
+  test(`does not clear when ${why}`, async ($, on) => {
+    const w = world(on, setup)
+    await playTurn($, turn)
+    await w.clock.advance(60_000)
+    expect(w.calls).toEqual([])
+    expect(w.prompts).toEqual([])
+  })
+}
+
+test('says that the settings file is not valid', async ($, on) => {
+  const w = world(on, { settings: '{ state' })
+  await playTurn($)
+  expect(w.toasts[0]).toContain('not valid')
+})
+
+test('a save counts for its own turn only', async ($, on) => {
+  const w = world(on, { tokens: 500 })
+  await playTurn($)
+  w.tokens = 5000
+  await playTurn($, { call: null, id: 't2' })
+  await w.clock.advance(60_000)
+  expect(w.calls).toEqual([])
+})
+
+test('a message during the margin cancels', async ($, on) => {
+  const w = world(on)
+  await playTurn($)
+  await w.clock.advance(3000)
+  await $.prompt.submit({ text: 'wait', wait: false, origin: { kind: 'composer' } } as any)
+  await w.clock.advance(60_000)
+  expect(w.calls).toEqual([])
+  expect(w.prompts).toEqual(['wait'])
+})
+
+test('the band above the prompt says so, and its button cancels', async ($, on) => {
+  const w = world(on)
+  on('ui.render', ($: any, e: any) => {
+    const { Text } = $.ui.resolve(e)
+    return h(Text, {}, 'engine')
+  })
+  await playTurn($)
+  const ui = await $.ui.mount({
+    plugin: w.name,
+    surface: 'desktop',
+    component: 'AbovePrompt',
+    props: { hasSurvey: false },
+  } as any)
+  expect((await ui.find({ type: 'Text' }))?.text).toContain('clearing in 5 s')
+  await ui.press({ key: 'cancel' })
+  expect((await ui.find({ type: 'Text' }))?.text).toBe('engine')
+  await w.clock.advance(60_000)
+  expect(w.calls).toEqual([])
+  await ui.unmount()
+})
+
+test('does not clear again and again when clearAt is under what a cleared session holds', async ($, on) => {
+  const w = world(on, { tokens: 5000 })
+  await playTurn($)
+  await w.clock.advance(5000)
+  expect(w.calls).toEqual(['clear'])
+  await playTurn($, { id: 't2' })
+  await w.clock.advance(60_000)
+  expect(w.calls).toEqual(['clear'])
+  expect(w.toasts[0]).toContain('not cleared')
+})
+
+test('clears again when the context has grown back', async ($, on) => {
+  const w = world(on)
+  await playTurn($)
+  await w.clock.advance(5000)
+  w.tokens = 300
+  await playTurn($, { call: null, id: 't2' })
+  w.tokens = 5000
+  await playTurn($, { id: 't3' })
+  await w.clock.advance(5000)
+  expect(w.calls).toEqual(['clear', 'clear'])
+})

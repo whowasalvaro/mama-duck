@@ -1,0 +1,6 @@
+{
+  "name": "plugin-draft",
+  "version": "0.1.0",
+  "description": "Clears a long session once its state is saved, and goes on from that state",
+  "license": "MIT"
+}
