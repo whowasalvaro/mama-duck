@@ -6,6 +6,10 @@ while IFS='"' read -r _ key _ value _; do
 done < "$CLAUDE_PLUGIN_ROOT/.claude-plugin/plugin.json"
 [ -f "$CLAUDE_PROJECT_DIR/.claude/$name.json" ] || exit 0
 
+# The Python that ran the start hook, run in place of this shell: on Windows each program that a shell starts costs time.
+read -r python 2>/dev/null < "$CLAUDE_PLUGIN_DATA/python"
+[ -x "$python" ] && exec "$python" -B "$CLAUDE_PLUGIN_ROOT/hooks/$hook.py" 2>/dev/null
+
 # On Windows python3 may be a stub that only opens the Store.
 if [ "$OS" = Windows_NT ]; then set -- py python python3; else set -- python3 python; fi
 for python; do

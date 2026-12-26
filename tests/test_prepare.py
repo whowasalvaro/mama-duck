@@ -98,9 +98,10 @@ class Prepare(unittest.TestCase):
 class Texts(unittest.TestCase):
     texts = [*PLUGIN.glob("skills/**/*.md"), *PLUGIN.glob("templates/**/*.md")]
 
-    def test_the_name_of_the_plugin_is_in_one_place(self):
-        named = [path for path in PLUGIN.rglob("*") if path.is_file() and ".git" not in path.parts and NAME in path.read_text("utf-8")]
-        self.assertEqual(named, [PLUGIN / ".claude-plugin/plugin.json"])
+    def test_the_name_of_the_plugin_is_only_where_it_must_be(self):
+        named = {path.relative_to(PLUGIN).as_posix() for path in PLUGIN.rglob("*")
+                 if path.is_file() and ".git" not in path.parts and NAME.encode() in path.read_bytes()}
+        self.assertEqual(named, {".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", "README.md"})
 
     def test_what_a_text_points_to_exists(self):
         for path in self.texts:

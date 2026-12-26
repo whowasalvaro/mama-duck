@@ -8,6 +8,7 @@ the skill `direct` by its name, with no role yet, is the one that directs the wo
 import json
 import os
 import re
+import sys
 
 from common import PLUGIN, run
 
@@ -91,6 +92,9 @@ def briefing(project, role):
 def act(event, project, notes):
     name, prompt, title = event["hook_event_name"], event.get("prompt", ""), event.get("session_title")
     is_start = name == "SessionStart"
+    if is_start:
+        notes.python.parent.mkdir(parents=True, exist_ok=True)
+        notes.python.write_text(sys.executable, "utf-8")
     if FROM_SESSION in prompt[:200] or is_start and event.get("source") != "compact":
         notes.write("owes")   # a task comes: the session that directs the work will want to know how it ends
 

@@ -1,0 +1,14 @@
+This plugin takes ideas from four projects, all under the MIT licence. It holds no code or text of theirs.
+
+conductor, (c) 2026 The Conductor contributors, https://github.com/afettere/conductor
+  One settings file; two limits, one to warn and one to clear; a state written for a reader who has not seen the
+  conversation, with the command that shows each thing done.
+
+orchestrate-skill, (c) 2026 Nicat Ahmadov, https://github.com/NicatAv/orchestrate-skill
+  Tasks that run at once share no file; the first line of a report has a fixed form.
+
+auto-clear-context, (c) 2026 IndjiWR, https://github.com/IndjiWR/claude-plugins
+  A session is cleared only when its state is saved and nothing is running.
+
+claude-autoclear, (c) 2026 Rodney Pantonial and contributors, https://github.com/rodneypantonial/claude-autoclear
+  Some seconds to cancel the clear; the state keeps what was tried and did not work.

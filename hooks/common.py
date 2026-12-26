@@ -123,6 +123,7 @@ class Notes:
 
     def __init__(self, project, session):
         data = Path(os.environ["CLAUDE_PLUGIN_DATA"])
+        self.python = data / "python"   # read by run.sh
         self.sessions = data / "sessions"
         self.folder = self.sessions / re.sub(r"[^\w-]", "", session)
         self.lead = data / "leads" / f"{hashlib.sha256(folded(project).encode()).hexdigest()[:16]}.json"

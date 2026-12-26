@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="One circle joined to three smaller ones">
+  <rect width="512" height="512" fill="#26343f"/>
+  <path d="M256 176v168M256 176 124 344M256 176l132 168" stroke="#8fa6b5" stroke-width="16" fill="none"/>
+  <circle cx="256" cy="160" r="68" fill="#f2c14e"/>
+  <circle cx="124" cy="356" r="40" fill="#e8eef2"/>
+  <circle cx="256" cy="356" r="40" fill="#e8eef2"/>
+  <circle cx="388" cy="356" r="40" fill="#e8eef2"/>
+</svg>

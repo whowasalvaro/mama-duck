@@ -1,0 +1,13 @@
+{
+  "name": "plugin-draft",
+  "description": "One plugin: a session directs the work and others do it.",
+  "owner": {
+    "name": "[PLACEHOLDER]"
+  },
+  "plugins": [
+    {
+      "name": "plugin-draft",
+      "source": "./"
+    }
+  ]
+}

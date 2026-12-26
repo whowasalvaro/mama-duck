@@ -488,6 +488,14 @@ class Installed(Case):
         self.assertIn("Python 3", w.start("research", env=env)["systemMessage"])
         self.assertIsNone(w.hook("PreToolUse", env=env, tool_name="Bash", tool_input={"command": "git push"}))
 
+    def test_the_python_of_the_start_runs_the_other_hooks_and_another_is_looked_for_when_it_is_gone(self):
+        w = self.world()
+        w.start("research")
+        push = {"tool_name": "Bash", "tool_input": {"command": "git push"}}
+        self.assertIn("only reads", str(w.hook("PreToolUse", env={"PATH": "/nowhere", "OS": "none"}, **push)))
+        (w.base / "data/python").write_text(str(w.base / "removed/python"), "utf-8")
+        self.assertIn("only reads", str(w.hook("PreToolUse", **push)))
+
 
 def run_one(test):
     result = unittest.TestResult()
