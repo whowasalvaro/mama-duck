@@ -5,15 +5,21 @@
 // says what it holds. This module uses `state`, the file that says where the work
 // stands, and the `state` that a role may have of its own; `clearAt` and
 // `cancelSeconds`. Without the file it does nothing.
+//
+// It also tells the hook of UserPromptSubmit, in `from_user`, whether the user
+// wrote the message: only a module hears that, and a plugin has only one.
 
 const CLEAR_AT = 200_000 // tokens in the context
 const CANCEL_SECONDS = 10
+const USERS = ['composer', 'bridge', 'slack-ping', 'sdk'] // the terminal, the phone, Slack, the desktop app or `claude -p`
 
 let turn = null // the main loop's turn: its id, the project, the state it saved
 let pending = null // the clear that is waiting out its margin
 let isJustCleared = false
 let isFaultTold = false // the user knows that the settings file is not valid
 let floor = 0 // tokens the session held right after this module cleared it
+let fromUser = false // the message that is entering: true, false or 'perhaps'
+let isAfterLimit = false // the last turn ended at a usage limit
 
 async function readProject($) {
   const root = await $.session.root()
@@ -155,10 +161,26 @@ export function register(on) {
     return result
   })
 
-  on('prompt.submit', ($, e, next) => {
-    cancel($)
+  on('classic.StopFailure', ($, e, next) => {
+    isAfterLimit = e.error === 'rate_limit'
     return next(e)
   })
+
+  // After a limit the app may send the turn again by itself, as if it were the
+  // user. What this module submits does not pass here.
+  on('prompt.submit', async ($, e, next) => {
+    cancel($)
+    const kind = e.origin?.kind
+    fromUser = USERS.includes(kind) && (isAfterLimit && kind === 'sdk' ? 'perhaps' : true)
+    isAfterLimit = false
+    try {
+      return await next(e)
+    } finally {
+      fromUser = false
+    }
+  })
+
+  on('classic.UserPromptSubmit', ($, e, next) => next({ ...e, from_user: fromUser }))
 
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
     if (!pending) return next(e)

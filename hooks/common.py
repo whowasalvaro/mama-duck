@@ -59,19 +59,14 @@ def folded(path):
 
 
 class Project:
-    def __init__(self, root):
+    def __init__(self, root, settings=None):
+        """The project of a folder, with the settings in its file or, before there is one, with those that are given."""
         self.root = os.path.realpath(root)
         self.name = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text("utf-8"))["name"]
         self.file = f".claude/{self.name}.json"
-        try:
-            text = Path(root, self.file).read_text("utf-8-sig")
-        except FileNotFoundError:
-            self.settings = None
+        self.settings = settings or self.read()
+        if self.settings is None:
             return
-        try:
-            self.settings = json.loads(text)
-        except ValueError as error:
-            raise BrokenSettings(f"it is not JSON ({error})")
         found = fault(self.settings, json.loads((PLUGIN / "settings.schema.json").read_text("utf-8")))
         if found:
             raise BrokenSettings(found)
@@ -86,6 +81,14 @@ class Project:
                     raise BrokenSettings(f"{key} names {name}, which is not one of the roles")
         if self.warn_at > self.clear_at:
             raise BrokenSettings("warnAt is over clearAt")
+
+    def read(self):
+        try:
+            return json.loads(Path(self.root, self.file).read_text("utf-8-sig"))
+        except FileNotFoundError:
+            return None
+        except ValueError as error:
+            raise BrokenSettings(f"it is not JSON ({error})")
 
     def inside(self, path):
         """The path from the root, with /, or None if it is outside the project."""

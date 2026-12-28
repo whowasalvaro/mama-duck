@@ -6,7 +6,7 @@ For a question or a small edit, ask Claude as usual.
 
 ## What it does
 
-- **Roles.** A session with a role starts with its instructions and with the state of the work, a file that says what is done, under way and next. A new project gets three roles: `lead` directs, `research` finds things out, `build` makes things.
+- **Roles.** A session with a role starts with its instructions and with the state of the work, a file that says what is done, under way and next. The plugin looks over your project and proposes the roles that suit it, such as one for the code and one for the guides; you decide. `lead` always directs.
 - **Limits.** A role writes only where you let it, and only the roles that you name change the git repository. A session without a role has no limits.
 - **Clearing.** When the directing session grows long, it is asked to save the state. Once saved, it is cleared and goes on by itself from that file. For ten seconds a button, or any message, stops the clearing.
 
@@ -41,9 +41,10 @@ For one session, without installing: `claude --plugin-dir ../plugin-draft`.
 
 Start `claude` in your project and type:
 
-1. `/plugin-draft:prepare`. It asks what it cannot find out, then adds the settings file and a folder, `work/`, for state, decisions, rules, roles and tasks. Your files stay as they are.
+1. `/plugin-draft:prepare`. It proposes the roles, or first asks what the project is for if the files do not say it. Accept, drop, add or rename them in one answer. Then it adds the settings file and a folder, `work/`, for state, decisions, rules, roles and tasks. Your files stay as they are.
 2. `/plugin-draft:direct <what you want done>`. This session now directs. It tells you its plan and starts, without waiting for your answer.
 3. `/plugin-draft:pause` when you want to stop. It saves the state. Another day, `/plugin-draft:direct` goes on from there.
+4. `/plugin-draft:ooo [exceptions]` when you leave. It finishes what is ordered without asking, and notes what it decided and what waits for you. It ends when you write.
 
 In the desktop app a worker asks you for permissions in its own window. In the terminal it runs in the background: it edits the project's files without asking, and runs only the commands that the directing session allows it.
 
@@ -60,14 +61,15 @@ In the desktop app a worker asks you for permissions in its own window. In the t
 
 ## What it runs, and what it costs
 
-- Python scripts from this repository run when a session starts, at each message, before each write or shell command, and at the end of a turn. They read your settings, the files in `work/` and the session's transcript, to count its tokens, keep small notes in the plugin's data folder, and send nothing over the network.
+- Python scripts from this repository run when a session starts, at each message, before each write or shell command, and at the end of a turn. They read your settings, the files in `work/` and the session's transcript, to count its tokens, keep small notes in the plugin's data folder, write the order of `ooo` in the state, and send nothing over the network.
+- `prepare` reads the names of all your files and opens about ten; it leaves closed what looks like a secret.
 - Every worker is one more Claude session on your account. The use of a whole task was not measured.
 - The skills add about 430 tokens to every session (an estimate).
 - Each write or shell command waits for its check: about 0.8 seconds on our Windows computer.
 
 ## Does it help?
 
-Six cases, three runs each, with Claude Haiku, in the same project with the plugin and without it. Fixed checks give the score, from 0 to 1; a model judges what has to be read.
+Six cases, three runs each, with version 0.5.0 and Claude Haiku, in the same project with the plugin and without it. Fixed checks give the score, from 0 to 1; a model judges what has to be read.
 
 | Case | With | Without |
 |---|---|---|
@@ -87,6 +89,7 @@ It helped in two and made little or no difference in four. The first column is o
 - Sessions in different permission modes hold each other's messages until you approve them.
 - A worker in a git worktree of its own cannot find the directing session.
 - In the terminal, closing the directing session ends its workers.
+- `ooo` needs the computer awake and the session open, and a permission prompt still waits for you. After a usage limit the terminal goes on by itself, three times at most; the app, if «Auto-continue when limits reset» is ticked. Not tried.
 
 ## Tests and licence
 

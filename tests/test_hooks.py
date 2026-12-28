@@ -189,12 +189,102 @@ class Start(Case):
         self.assertIn("é" * 3000 + "\n\n(Cut here", text)
 
 
+class Away(Case):
+    """The order of the skill `ooo`: written in the state, in force after a clear, gone when the user writes."""
+
+    STATE = "# State\n\nThe pump is señal 7.\n\n## Done\n\nNothing.\n\n## Next\n\nTask 2.\n"
+
+    def says(self, w, prompt, session="s0", title="lead", **more):
+        answer = w.hook("UserPromptSubmit", session, prompt=prompt, session_title=title, **more)
+        return (answer or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
+
+    def away(self, typed=f"/{NAME}:ooo", state=STATE):
+        w = self.world()
+        self.file = w.root / "STATE.md"
+        self.file.write_bytes(state.encode("utf-8"))
+        w.start("lead", "s0")
+        self.assertIn("now in STATE.md", self.says(w, typed, from_user=True))
+        return w
+
+    def test_the_order_is_in_the_state_and_holds_after_a_clear(self):
+        w = self.away(f"/{NAME}:ooo no commits\n## tonight")
+        state = self.file.read_text("utf-8")
+        self.assertIn("«no commits ## tonight»", state)
+        self.assertLess(state.index("señal 7"), state.index("## The user is away"))
+        self.assertLess(state.index("## The user is away"), state.index("## Done"))
+        after = w.briefing("lead", "s9", source="clear")
+        self.assertIn("The user is away", after)
+        self.assertIn("no commits", after)
+
+    def test_it_ends_when_the_user_writes_and_leaves_the_rest_as_it_was(self):
+        for state in (self.STATE, self.STATE.replace("\n", "\r\n")):
+            w = self.away(state=state)
+            self.assertIn("is over", self.says(w, "I am back.", from_user=True))
+            self.assertEqual(self.file.read_bytes().decode("utf-8"), state)
+            self.assertEqual(self.says(w, "And the pump?", from_user=True), "", "said once")
+
+    def test_it_ends_too_after_the_state_was_rewritten(self):
+        w = self.away()
+        order = self.file.read_text("utf-8").split("## Done")[0].split("## The user")[1]
+        self.file.write_text(f"# State\n\n## Done\n\nTask 2.\n\n## The user{order}", "utf-8")
+        self.says(w, "<system-reminder>The time.</system-reminder>\nI am back.", from_user=True)
+        self.assertEqual(self.file.read_text("utf-8"), "# State\n\n## Done\n\nTask 2.\n\n")
+
+    def test_only_the_user_ends_it(self):
+        w = self.away()
+        for prompt, more in (("<cross-session-message from=\"uds:x\">\nTask 2 is done.\n</cross-session-message>", {"from_user": False}),
+                             ("This session was cleared automatically.", {"from_user": False}), ("Go on.", {}),
+                             ("<side-sessions-event id=\"1\">\nresearch ended.\n</side-sessions-event>", {"from_user": True}),
+                             ("<system-reminder>x</system-reminder>\n<ci-monitor-event>y</ci-monitor-event>", {"from_user": True})):
+            with self.subTest(prompt):
+                self.assertEqual(self.says(w, prompt, **more), "")
+                self.assertIn("The user is away", self.file.read_text("utf-8"))
+        self.assertIn("If the user wrote", self.says(w, "Go on.", from_user="perhaps"), "after a usage limit")
+        self.assertIn("The user is away", self.file.read_text("utf-8"))
+        w.start("research")
+        self.says(w, "Do what Correction 1 asks.", "s1", "research", from_user=True)
+        self.assertIn("The user is away", self.file.read_text("utf-8"), "a worker started from the command line")
+
+    def test_only_the_session_that_directs_takes_it(self):
+        w = self.world()
+        before = (w.root / "STATE.md").read_bytes()
+        w.start("research")
+        self.assertEqual(self.says(w, f"/{NAME}:ooo", "s1", "research", from_user=True), "")
+        w.start(session="s2")
+        self.assertEqual(self.says(w, "Do not run /ooo yet", "s2", None, from_user=True), "")
+        w.start("lead", "s0")
+        self.assertEqual(self.says(w, f"/{NAME}:ooo", from_user=False), "", "not a schedule nor another session")
+        self.assertEqual((w.root / "STATE.md").read_bytes(), before)
+        w.start(session="s3")
+        first = self.says(w, "/ooo", "s3", None, from_user=True)
+        self.assertIn("It directs the work", first)
+        self.assertEqual(first.count("## The user is away"), 1)
+
+    def test_the_workers_do_not_see_it(self):
+        w = self.away()
+        text = w.briefing("builder", "s5")
+        self.assertIn("señal 7", text)
+        self.assertNotIn("The user is away", text)
+
+    def test_given_twice_it_is_there_once_and_without_a_state_it_makes_one(self):
+        w = self.away()
+        self.says(w, f"/{NAME}:ooo until noon", from_user=True)
+        self.assertEqual(self.file.read_text("utf-8").count("## The user is away"), 1)
+        self.assertIn("until noon", self.file.read_text("utf-8"))
+        self.file.unlink()
+        self.says(w, "/ooo", from_user=True)
+        self.assertTrue(self.file.read_text("utf-8").startswith("## The user is away"))
+
+
 class Settings(Case):
     def test_without_the_file_nothing_happens(self):
         w = self.world(None)
         w.held(500_000)
         self.assertIsNone(w.start("research"))
         self.assertIsNone(w.hook("UserPromptSubmit", prompt="Role: research"))
+        before = (w.root / "STATE.md").read_bytes()
+        self.assertIsNone(w.hook("UserPromptSubmit", prompt=f"/{NAME}:ooo", from_user=True))
+        self.assertEqual((w.root / "STATE.md").read_bytes(), before)
         self.assertIsNone(w.tool("Bash", command="git push; rm -rf memory"))
         self.assertEqual(w.stop(), "")
         self.assertFalse((w.base / "data").exists())

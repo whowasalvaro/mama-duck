@@ -16,6 +16,8 @@ from common import Project  # noqa: E402
 
 NAME = json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text("utf-8"))["name"]
 SCRIPT = PLUGIN / "skills/prepare/scripts/prepare.py"
+LOOK = SCRIPT.with_name("look.py")
+ROLES = ["--role", "research: work/notes/**", "--does", "research: Finds things out.", "--role", "build: **", "--does", "build: Makes the pumps."]
 FILES = {f".claude/{NAME}.json", "work/state.md", "work/decisions.md", "work/rules.md", "work/tasks/TEMPLATE.md",
          "work/roles/lead.md", "work/roles/research.md", "work/roles/build.md"}
 
@@ -27,7 +29,8 @@ class Prepare(unittest.TestCase):
         self.root = Path(folder.name, "my project")
         self.root.mkdir()
 
-    def prepare(self, *more):
+    def prepare(self, *more, roles=ROLES):
+        more = (*roles, *more)
         return subprocess.run([sys.executable, "-B", str(SCRIPT), str(self.root), *more], capture_output=True, text=True, encoding="utf-8")
 
     def held(self):
@@ -77,10 +80,12 @@ class Prepare(unittest.TestCase):
         (self.root / ".claude").mkdir()
         (self.root / f".claude/{NAME}.json").write_text(json.dumps({
             "state": "STATE.md", "folders": {"roles": "who"}, "lead": "boss", "roles": {"boss": {"writes": ["**"]}, "build": {"writes": ["src/**"]}}}))
-        said = self.prepare().stdout
-        self.assertEqual(set(self.held()), {f".claude/{NAME}.json", "STATE.md", "decisions.md", "rules.md", "who/build.md"})
-        self.assertIn("MISSING, write it: who/boss.md", said)
-        self.assertIn("The rules in `rules.md` come first", (self.root / "who/build.md").read_text("utf-8"))
+        said = self.prepare(roles=[]).stdout
+        self.assertEqual(set(self.held()), {f".claude/{NAME}.json", "STATE.md", "decisions.md", "rules.md", "who/boss.md"})
+        self.assertIn("created: who/boss.md", said, "the one that directs, whatever its name")
+        self.assertIn("MISSING, write it: who/build.md", said, "nobody said what it does")
+        self.prepare("--does", "build: Mends pumps.", roles=[])
+        self.assertIn("Mends pumps.\n\n- The rules in `rules.md` come first", (self.root / "who/build.md").read_text("utf-8"))
 
     def test_stops_before_it_writes(self):
         (self.root / "work").mkdir()
@@ -93,6 +98,106 @@ class Prepare(unittest.TestCase):
         self.assertIn("clearat", broken.stderr)
         self.assertEqual((taken.returncode, broken.returncode), (1, 1))
         self.assertEqual(set(self.held()), {"work/diary.txt", f".claude/{NAME}.json"})
+
+
+    def test_creates_the_roles_that_the_user_accepted_and_no_other(self):
+        done = self.prepare("--lead", "boss", "--commits", "boss", "guides", "--model", "guides=haiku", roles=[
+            "--role", "guides: docs/**, README.md, !docs/api/**", "--does", "guides: Keeps the guides in step with src/. Check: mkdocs build.",
+            "--role", "ledger: data/clean/*.csv", "--does", "ledger: Cleans the tables of data/raw, which it never changes."])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        project = Project(self.root)
+        self.assertEqual((list(project.roles), project.lead, project.commits), (["boss", "guides", "ledger"], "boss", ["boss", "guides"]))
+        self.assertEqual(project.roles["guides"]["model"], "haiku")
+        for role, yes, no in (("guides", ("docs/a.md", "README.md", "work/tasks/1.md"), ("docs/api/x.md", "src/a.py", "work/state.md")),
+                              ("ledger", ("data/clean/a.csv", "work/tasks/1.md"), ("data/raw/a.csv", "docs/a.md"))):
+            self.assertEqual([[project.may_write(role, file) for file in files] for files in (yes, no)], [[True] * len(yes), [False] * len(no)], role)
+        self.assertEqual({file for file in self.held() if "roles/" in file}, {f"work/roles/{role}.md" for role in ("boss", "guides", "ledger")})
+        guides = (self.root / "work/roles/guides.md").read_text("utf-8")
+        self.assertTrue(guides.startswith("# Guides\n\nKeeps the guides in step with src/. Check: mkdocs build.\n"), guides)
+
+    def test_writes_nothing_without_the_users_roles_or_with_a_faulty_set(self):
+        for why, roles in (
+                ("name those they accept", []), ("what these do: code", ["--role", "code: **"]), ("editor is not one", [*ROLES, "--model", "editor=haiku"]),
+                ("editor is not one", [*ROLES, "--does", "editor: Edits."]), ("editor", [*ROLES, "--commits", "editor"]),
+                ("same name", [*ROLES, "--role", "build: src/**"]), ("needs no --role", [*ROLES, "--role", "lead: src/**", "--does", "lead: x"]),
+                ("write it as", ["--role", "two words: **"]), ("write it as", ["--role", "code"])):
+            with self.subTest(why):
+                done = self.prepare(roles=roles)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn(why, done.stderr)
+                self.assertEqual(self.held(), {})
+
+    def test_a_trial_says_who_could_write_what_and_writes_nothing(self):
+        for file in ("src/a.py", "docs/a.md", "README.md", "data/x.csv"):
+            (self.root / file).parent.mkdir(exist_ok=True)
+            (self.root / file).write_text("x")
+        before = self.held()
+        said = self.prepare("--try", roles=["--role", "guides: docs/**, README.md", "--role", "code: src/**, *.md", "--role", "ghost: lib/**"]).stdout
+        self.assertEqual(self.held(), before)
+        for line in ("guides may write 2 of the 4 files: README.md, docs/a.md", "BOTH guides and code may write 1: README.md",
+                     "ghost may write 0 of the 4 files: none", "Nobody may write 1: data/x.csv"):
+            self.assertIn(line, said)
+
+
+class Look(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="look_test_")
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def make(self, *files):
+        for file in files:
+            path = self.root / file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("the inside of a file\n", "utf-8")
+
+    def git(self, *command):
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=T", "-c", "user.email=t", *command], check=True, capture_output=True)
+
+    def look(self):
+        done = subprocess.run([sys.executable, "-B", str(LOOK), str(self.root)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def test_every_file_is_counted_in_a_line_and_the_report_stays_short(self):
+        self.make(*(f"part{a}/deep{b}/x{c}/{d}.dat" for a in range(4) for b in range(9) for c in range(3) for d in range(3)), "README.md", *(f"many/m{n}/a.txt" for n in range(90)))
+        said = self.look()
+        tree = [line for line in said.splitlines() if line.startswith("- ")]
+        self.assertEqual(sum(int(number) for line in tree for number in re.findall(r"(\d+) \.\w+", line)), 324 + 1 + 90)
+        self.assertLess(len(tree), 50)
+        self.assertIn("many/: 90 .txt (in it, 90 more folders)", said)
+        self.assertNotIn("the inside", said)
+
+    def test_names_what_speaks_of_the_project_and_warns_of_secrets(self):
+        self.make("README.md", "docs/index.md", "package.json", ".github/workflows/ci.yml", "tests/test_a.py", ".env", "keys/server.pem", "conf/credentials.json",
+                  "src/tokenizer.py", "node_modules/a/package.json")
+        said = {line.split(": ")[0]: line for line in self.look().splitlines()}
+        self.assertIn("README.md, docs/index.md", said["May say what the project is"])
+        for file in ("package.json", ".github/workflows/ci.yml", "tests/test_a.py"):
+            self.assertIn(file, said["May say how it is built and checked"])
+        secret = said["May hold secrets, do not open"]
+        self.assertEqual([file in secret for file in (".env", "keys/server.pem", "conf/credentials.json", "src/tokenizer.py")], [True, True, True, False])
+        self.assertIn("node_modules/", said["Left out, not looked at"])
+
+    def test_in_a_repository_it_follows_git_and_hides_a_key_in_the_history(self):
+        self.git("init", "-q")
+        self.make("a.py", "b.py", "raw/big.bin", "c.py")
+        (self.root / ".gitignore").write_text("raw/\n")
+        key = "gh" + "p_" + "a1B2" * 9
+        self.git("add", "a.py", "b.py")
+        self.git("commit", "-qm", f"First pump, with {key}")
+        (self.root / "b.py").unlink()
+        said = self.look()
+        self.assertIn("3 files.", said, "a.py, .gitignore and the new c.py; not the one that is gone")
+        self.assertIn("raw/", said.split("Left out")[1])
+        self.assertIn("First pump", said)
+        self.assertNotIn(key, said)
+
+    def test_says_when_there_is_too_little(self):
+        self.make("notes.txt")
+        self.assertIn("So few files", self.look())
+        self.make("a.py", "b.py", "c.py")
+        self.assertNotIn("So few files", self.look())
 
 
 class Texts(unittest.TestCase):

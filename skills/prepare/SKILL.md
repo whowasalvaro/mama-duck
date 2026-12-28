@@ -1,44 +1,58 @@
 ---
 name: prepare
-description: Prepares a project so that one Claude Code session directs the work and others do it, each in its role; later adds and changes roles and settings. Writes the settings file, the state of the work, the decisions log, the common rules, the roles and the task template. Use it when the user wants to set up, check or change this way of working ("prepare this project", "set up the roles", "I want one session that directs the others", "add a role", "let build commit too"), or when the project has no settings file for this plugin. Safe to run again - it adds what is missing and changes nothing that exists.
+description: Prepares a project so that one Claude Code session directs the work and others do it, each in its role. Looks over the whole project, proposes its roles and creates those that the user accepts, with the settings and the files that the sessions share; later changes them. Use it when the user wants to set up, check or change this way of working ("prepare this project", "which roles do I need", "add a role", "let build commit too"), or when the project has no settings file for this plugin. Running it again only adds what is missing.
 allowed-tools:
+  - Bash(python3 "${CLAUDE_SKILL_DIR}/scripts/look.py" *)
+  - Bash(python "${CLAUDE_SKILL_DIR}/scripts/look.py" *)
   - Bash(python3 "${CLAUDE_SKILL_DIR}/scripts/prepare.py" *)
   - Bash(python "${CLAUDE_SKILL_DIR}/scripts/prepare.py" *)
 ---
 
 # Prepare a project
 
-The result is a settings file and one folder with what the sessions share. A script writes them, so that the settings are valid and no file of the user's is touched.
+You propose the roles and the user decides. Until they answer, write nothing. Run each script alone in its command, so that it needs no approval, and with `python` where there is no `python3`.
 
-1. **Look.** Find out what the project is for, how it is checked (tests, a build, a linter) and whether it is a git repository. The README and the project's own configuration usually say it.
-
-2. **Ask what you could not find out**, in one message, with the default beside each question so that one word settles it. Leave out what the user already said.
-   - What the project is for, if no file says it.
-   - Who may commit: only the directing session (default), or `build` too.
-   - The model of each role: the user's own (default), or a cheaper one for some, often `research`.
-
-   If nobody can answer, take the defaults and say so at the end.
-
-3. **Run the script**, alone in its command so that it needs no approval, and with `python` where there is no `python3`:
+1. **Look over all of it.**
 
    ```bash
-   python3 "${CLAUDE_SKILL_DIR}/scripts/prepare.py" "${CLAUDE_PROJECT_DIR}" --goal "<one sentence>" --check "<command>" --language "<the user's language>"
+   python3 "${CLAUDE_SKILL_DIR}/scripts/look.py" "${CLAUDE_PROJECT_DIR}"
    ```
 
-   `--check` takes a command that says whether the work is right, such as the tests, a build or a linter. Repeat it for each one, or leave it out if there is none. Add `--commits lead build` or `--model research=haiku --model build=sonnet` for answers other than the default, and `--folder <name>` if it says that `work` is taken. It prints what it created and what it kept.
+   It counts every folder and names the files that say what the project is and how it is checked. Open those, and the first lines of a file or two in each part whose name does not tell: about ten in all. Leave closed what may hold secrets, and never repeat a key or password that you see.
 
-   The files are ready as they come. If the user has given a rule for everybody, add it to `rules.md` in their words, and nothing that you deduce: every worker obeys that file, so a rule that is wrong stops somebody's work.
+2. **Is it enough?** You must know what the project is for and what work is coming. If neither the files nor the user say it, as when the project is almost empty, say what you found and ask for what is missing: three questions at most, in one message. Name no roles, not even as examples, and end the turn. With the answer, step 3.
 
-4. **Tell the user**, briefly:
-   - what was created and what was kept;
-   - the roles: `lead` directs, `research` finds things out, `build` makes and changes things;
-   - how to begin: the line that the script printed last, in this session or in a new one;
-   - that the settings file is theirs to change: the roles, what each may write, the limits;
-   - in a git repository, that nothing is committed yet: offer to do it.
+3. **Propose**, in one message:
+   - `lead`, always: it directs. Then the fewest roles that cover the work, often two or three. Each has work of its own, shown by files of this project or by the user's words; none repeats another, and checking is for `lead`.
+   - One line each: name, what it does here, what it may write, and the paths, of those you saw, that show the need.
+   - What you looked at and could not see.
+   - What holds unless they say otherwise: only `lead` commits, and every role runs on the user's own model.
+   - One question: which do they accept, drop, add or rename?
+
+   Try the set first: step 5 with `--try` writes nothing and says what each role could write. Where it says `BOTH`, take the file from one or give the reason.
+
+   End the turn.
+
+4. **Take their answer.** What they drop stays out, what they rename keeps its work, what they add goes in. Ask again only if you cannot tell what an added role would write. Without an answer create nothing.
+
+5. **Create them:**
+
+   ```bash
+   python3 "${CLAUDE_SKILL_DIR}/scripts/prepare.py" "${CLAUDE_PROJECT_DIR}" --goal "<one sentence>" --check "<command>" --language "<the user's language>" --role "<name>: <pattern>, <pattern>" --does "<name>: <its instructions>"
+   ```
+
+   - `--role` and `--does`, once for each role but `lead`. `docs/**` is a folder and all in it, and `!` takes away: `"code: **, !docs/**"`. A role that only finds things out writes in `work/notes/**`. The script adds the folder of the tasks.
+   - `--does` is what the worker will read: in two to four sentences, what it does here, the files it starts from, the check or guide that the project has for that work, and what it leaves alone. No `$`, quotes or backticks.
+   - `--check`: a command that says whether the work is right, such as the tests. Repeat it or leave it out.
+   - If the user asks for it: `--commits lead <name>`, `--model <name>=haiku`, `--lead <name>`; `--folder <name>` if `work` is taken.
+
+   If the user has given a rule for everybody, add it to `rules.md` in their words, and nothing that you deduce.
+
+6. **Tell the user** what was created and kept; the script's last line, to begin; that the settings are theirs to change; and, in a git repository, that nothing is committed: offer to do it.
 
 ## A project that is already prepared
 
-Run the script with the project's folder alone. It checks the settings, adds the files that are missing and keeps the others. If it says that the settings are not valid, show the user the fault and the line that would mend it, and change it once they agree.
+Run `prepare.py` with the project's folder alone. It checks the settings, adds the files that are missing and keeps the others. If it says that the settings are not valid, show the user the fault and the line that would mend it, and change it once they agree. Propose other roles only if they ask: then steps 1 to 3, and «A new role» for each accepted.
 
 ## A new role
 

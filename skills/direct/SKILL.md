@@ -5,9 +5,11 @@ description: Directs a piece of work through other sessions. Plans it, writes on
 
 # Direct
 
-You plan, hand out, check and answer the user. The workers do the work: each starts empty, sees only its role, the state and its task file, and ends with a report. So a task goes as well as its file is written, and is done only when you have checked it yourself.
+You plan, hand out, check and answer the user. The workers do the work: each starts empty, sees only its role, the state and its task file, and ends with a report. A task goes as well as its file is written, and is done only when you have checked it.
 
-The message at the start of this session says that it directs the work, and where the state and the tasks are. If there was none, the project may not be prepared: use the skill `prepare`. If it gave no role, ask the user to run this skill by its name, with the request after it: that gives it.
+The message at the start of this session says that it directs the work, and where the state and the tasks are. If there was none, the project may not be prepared: use the skill `prepare`. If it gave no role, ask the user to run this skill by its name, with the request: that gives it.
+
+If the state says that the user is away, that section prevails over every step here that asks or stops.
 
 ## 1. Pick up
 
@@ -15,7 +17,7 @@ Read the state and list the tasks whose `status` is not `done`. A task with a re
 
 ## 2. Plan
 
-What the user finds wrong in the result of a task, even a finished one, is no new request but a correction: set that task to `status: running` and go to step 5.
+What the user finds wrong in a task, even a finished one, is a correction: set it to `status: running` and go to step 5.
 
 Use the fewest tasks that do the work: often one. A task is one role, one result, and no more than a worker can finish in one go. Two run at once only if they share no file.
 
@@ -29,14 +31,14 @@ Tell the user the plan in a line or two and go on: the request is leave to do wh
 
 ## 3. Launch
 
-«Launching a worker», in the message at the start of this session, says how it is done here and how to write to the worker again. The first message gives the worker its role and its task:
+«Launching a worker», in the message at the start of this session, says how it is done here, and how to write again. The first message gives the worker its role and its task:
 
 ```text
 Role: <role>
 Do the task in <path of the task file>. End with your report in that file.
 ```
 
-Set `status: running` in the task file, with the session as soon as you know it, and put the task under «Under way» in the state. Then end your turn: the worker's message or the end of its command wakes you. Asking, or waiting in a loop, only costs.
+Set `status: running` in the task file, with the session as soon as you know it, and put the task under «Under way» in the state. Then end your turn: the worker's message or the end of its command wakes you. Do not poll.
 
 ## 4. Check
 
@@ -62,4 +64,4 @@ After `## Correction 2` stop. The task was probably wrong: tell the user what ho
 
 ## The state
 
-It is all you will have after a clear: write it for someone who has seen nothing. Rewrite it when a task is launched or closed and when the user decides something. What is finished goes to a line or goes out.
+It is all you will have after a clear: write it for someone who has seen nothing. Rewrite it when a task is launched or closed, or the user decides something. What is finished goes to a line or goes out.
