@@ -74,8 +74,8 @@ def reach(project):
         both = set(may[one]) & set(may[other])
         if both:
             lines.append(f"BOTH {one} and {other} may write {len(both)}: {few(both, 5)}")
-    nobodys = set(files).difference(*may.values())
-    return lines + ([f"Nobody may write {len(nobodys)}: {few(nobodys, 5)}"] if nobodys else [])
+    nobodys = [file for file in files if not any(project.may_write(role, file) for role in project.roles)]
+    return lines + ([f"Nobody, the lead included, may write {len(nobodys)}: {few(nobodys, 5)}. Say so without asking."] if nobodys else [])
 
 
 def wanted(settings, does):

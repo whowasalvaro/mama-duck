@@ -6,7 +6,7 @@ For a question or a small edit, ask Claude as usual.
 
 ## What it does
 
-- **Roles.** A session with a role starts with its instructions and with the state of the work, a file that says what is done, under way and next. The plugin looks over your project and proposes the roles that suit it, such as one for the code and one for the guides; you decide. `lead` always directs.
+- **Roles.** A session with a role starts with its instructions and with the state of the work, a file that says what is done, under way and next. The plugin looks over your project and proposes the roles that suit it, such as code or guides; you decide. `lead` always directs.
 - **Limits.** A role writes only where you let it, and only the roles that you name change the git repository. A session without a role has no limits.
 - **Clearing.** When the directing session grows long, it is asked to save the state. Once saved, it is cleared and goes on by itself from that file. For ten seconds a button, or any message, stops the clearing.
 
@@ -41,8 +41,8 @@ For one session, without installing: `claude --plugin-dir ../plugin-draft`.
 
 Start `claude` in your project and type:
 
-1. `/plugin-draft:prepare`. It proposes the roles, or first asks what the project is for if the files do not say it. Accept, drop, add or rename them in one answer. Then it adds the settings file and a folder, `work/`, for state, decisions, rules, roles and tasks. Your files stay as they are.
-2. `/plugin-draft:direct <what you want done>`. This session now directs. It tells you its plan and starts, without waiting for your answer.
+1. `/plugin-draft:prepare`. It proposes the roles, or first asks what the project is for. Accept, drop, add or rename them in one answer. Then, once you approve its script, it adds the settings file and a folder, `work/`, for state, decisions, rules, roles and tasks. Your files stay as they are.
+2. `/plugin-draft:direct <what you want done>`. This session now directs: it tells you its plan and starts without waiting.
 3. `/plugin-draft:pause` when you want to stop. It saves the state. Another day, `/plugin-draft:direct` goes on from there.
 4. `/plugin-draft:ooo [exceptions]` when you leave. It finishes what is ordered without asking, and notes what it decided and what waits for you. It ends when you write.
 
@@ -64,23 +64,24 @@ In the desktop app a worker asks you for permissions in its own window. In the t
 - Python scripts from this repository run when a session starts, at each message, before each write or shell command, and at the end of a turn. They read your settings, the files in `work/` and the session's transcript, to count its tokens, keep small notes in the plugin's data folder, write the order of `ooo` in the state, and send nothing over the network.
 - `prepare` reads the names of all your files and opens about ten; it leaves closed what looks like a secret.
 - Every worker is one more Claude session on your account. The use of a whole task was not measured.
-- The skills add about 430 tokens to every session (an estimate).
-- Each write or shell command waits for its check: about 0.8 seconds on our Windows computer.
+- The skills add about 430 tokens to every session (estimate).
+- Each write or shell command waits for its check: about 0.8 seconds on Windows.
 
 ## Does it help?
 
-Six cases, three runs each, with version 0.5.0 and Claude Haiku, in the same project with the plugin and without it. Fixed checks give the score, from 0 to 1; a model judges what has to be read.
+Seven cases, three runs each with Claude Haiku, with the plugin and without it. Fixed checks and, for texts, a model give the score, from 0 to 1. The two on roles: version 0.7.1; the rest, 0.5.0.
 
 | Case | With | Without |
 |---|---|---|
 | Save the state before leaving | 0.96 | 0.00 |
-| Add a role to a prepared project | 1.00 | 0.48 |
+| Propose the roles and let the user choose | 0.85 | 0.33 |
+| Add a role to a prepared project | 0.86 | 0.62 |
 | Catch a false report | 1.00 | 1.00 |
 | Write a task for somebody who was not there | 1.00 | 0.93 |
 | Answer a plain question | 1.00 | 0.92 |
 | Mend one word | 1.00 | 1.00 |
 
-It helped in two and made little or no difference in four. The first column is optimistic: the skills were corrected on these cases. No other model was measured. Starting and correcting workers was only tried by hand.
+It helped in three and made little or no difference in four. The first column is optimistic: the skills were corrected on these cases. Roles were proposed without the scripts, which the eval refuses on Windows.
 
 ## Limits
 

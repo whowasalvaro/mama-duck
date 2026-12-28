@@ -135,7 +135,7 @@ class Prepare(unittest.TestCase):
         said = self.prepare("--try", roles=["--role", "guides: docs/**, README.md", "--role", "code: src/**, *.md", "--role", "ghost: lib/**"]).stdout
         self.assertEqual(self.held(), before)
         for line in ("guides may write 2 of the 4 files: README.md, docs/a.md", "BOTH guides and code may write 1: README.md",
-                     "ghost may write 0 of the 4 files: none", "Nobody may write 1: data/x.csv"):
+                     "ghost may write 0 of the 4 files: none", "Nobody, the lead included, may write 1: data/x.csv. Say so without asking."):
             self.assertIn(line, said)
 
 
