@@ -4,8 +4,8 @@ description: Prepares a project so that one Claude Code session directs the work
 allowed-tools:
   - Bash(python3 "${CLAUDE_SKILL_DIR}/scripts/look.py" *)
   - Bash(python "${CLAUDE_SKILL_DIR}/scripts/look.py" *)
-  - Bash(python3 "${CLAUDE_SKILL_DIR}/scripts/prepare.py" *)
-  - Bash(python "${CLAUDE_SKILL_DIR}/scripts/prepare.py" *)
+  - Bash(python3 "${CLAUDE_SKILL_DIR}/scripts/prepare.py" --try *)
+  - Bash(python "${CLAUDE_SKILL_DIR}/scripts/prepare.py" --try *)
 hooks:
   PreToolUse:
     - matcher: Read|Grep|Bash|PowerShell|Monitor|mcp__terminal__run_in_terminal
@@ -19,7 +19,7 @@ hooks:
 
 # Prepare a project
 
-You propose the roles, the user decides. Until then, write nothing. Speak the language they write in, buttons too; if they typed only the command, that of the project's own files. Run each script alone in its command, so that it needs no approval, with `python` where there is no `python3`.
+You propose the roles, the user decides. Until then, write nothing. Speak the language they write in, buttons too; if they typed only the command, that of the project's own files. Run each script alone in its command, with `python` where there is no `python3`. Looking needs no approval; writing does, each time.
 
 1. **Look over all of it.**
 
@@ -38,11 +38,11 @@ You propose the roles, the user decides. Until then, write nothing. Speak the la
    - What holds unless they say otherwise: `lead`, and no other, commits each finished task without asking again, and never pushes; every role runs on the user's own model.
    - One question: which do they accept, drop, add or rename? Creating them will need their approval once.
 
-   Try the set first: step 5 with `--try` says what each role could write. Where it says `BOTH`, take the file from one or give the reason.
+   Try the set first: step 5 with `--try` as the first argument says what each role could write. Where it says `BOTH`, take the file from one or give the reason.
 
    End the turn.
 
-4. **Take their answer.** What they drop stays out, what they rename keeps its work. Ask only if you cannot tell what an added role writes. Step 5 once, without `--try`: from here each run of the script needs their approval.
+4. **Take their answer.** What they drop stays out, what they rename keeps its work. Ask only if you cannot tell what an added role writes. Step 5 once, without `--try`.
 
 5. **Create them:**
 
@@ -65,7 +65,7 @@ You propose the roles, the user decides. Until then, write nothing. Speak the la
 
 ## Add or change a role
 
-Only the script writes the settings, and only what the user accepted in this chat. Without that yes never widen a role, least of all your own. If they are away, it waits.
+Only the script writes the settings, `lead` alone runs it, and only for what the user accepted in this chat. Without that yes never widen a role, least of all your own. If they are away, it waits.
 
 1. Say what the role is for and what it may write, and end your turn. A request for just that is their yes.
 2. Run the script with what changes; the rest stays:
@@ -74,6 +74,6 @@ Only the script writes the settings, and only what the user accepted in this cha
    python3 "${CLAUDE_SKILL_DIR}/scripts/prepare.py" "${CLAUDE_PROJECT_DIR}" --role "design: styles/**" --does "design: <its instructions>" --model design=sonnet
    ```
 
-   `--role` gives all that the role may write, old and new; `--commits`, all who commit; `--does`, as in step 5. Bring the file of a changed role up to date yourself.
+   `--role` gives all that the role may write, old and new; `--commits`, all who commit; `--does`, as in step 5. Update the file of a changed role yourself.
 
 To paste it instead, under `roles`: `"design": { "model": "sonnet", "writes": ["styles/**", "work/tasks/*.md"] }`.

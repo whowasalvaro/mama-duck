@@ -10,7 +10,7 @@ import re
 import sys
 
 import shell
-from common import PLUGIN
+from common import PLUGIN, far
 from write import denied
 
 sys.path.insert(0, str(PLUGIN / "skills" / "prepare" / "scripts"))
@@ -22,8 +22,8 @@ CODE = re.compile(r"python[\d.]*w?|py|node|deno|ruby|perl|php")
 OPENS = re.compile(r"open|read|load|get_contents", re.I)
 
 
-def is_secret(path):
-    return bool(SECRET.fullmatch(os.path.basename(path))) and os.path.isfile(path)
+def is_secret(path):   # one of another computer is not asked for: its name is enough
+    return bool(SECRET.fullmatch(os.path.basename(path))) and (far(path) or os.path.isfile(path))
 
 
 class Shown(shell.Walk):
@@ -35,9 +35,9 @@ class Shown(shell.Walk):
 
     def look(self, word, is_code=False):
         for path in map(self.path, self.expand(word)):
-            if is_code and os.path.isdir(path) and path != self.root:   # the code may open whatever is there
+            if is_code and self.near(os.path.isdir, path) and path != self.root:   # the code may open whatever is there
                 path = os.path.join(glob.escape(path), "*")
-            self.secrets += filter(is_secret, [path, *glob.glob(path)])
+            self.secrets += filter(is_secret, [path, *(self.near(glob.glob, path) or [])])
 
     def is_known(self, word):   # so that `timeout 5 cat x` is read as cat
         return word in SHOW or super().is_known(word)

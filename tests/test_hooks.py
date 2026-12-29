@@ -884,7 +884,8 @@ GONE = {   # each takes, for `code`, something that it may not write
     "Bash": [
         "rm -rf work", "rm -rf work/", "rm -r ./work", "rm work/*", "rm -rf work/*", "rm work/*.md", "rm work/s*", "rm work/[a-s]*.md", "rm work/{state,rules}.md", "rm -rf {src,work}",
         "rm -rf .", "rm -rf ./*", "rm -rf *", "rm -rf ..", 'rm -rf "../my project"', "rm -rf .claude", "rm -r .cl*", "mv work old", "mv work/* old", "mv work/roles src/", "mv -t src work", "mv ../my\\ project ../x",
-        "cd work && rm *", "cd work; rm -rf ../work", "(cd work && rm -f *.md)", "for f in work/*; do rm $f; done", "for d in src work; do rm -rf $d; done", "D=work; rm -rf $D", "bash -c 'rm -rf work'",
+        "mv {work,old}", "D=$PWD; cd src; rm -rf $D/work", "tar -cf /tmp/w.tar --remove-files -C work .", "zip -rm /tmp/w.zip work", "find . -name '*.py' | sed 's/.*/work/' | xargs rm -rf",
+        "cd src && ls *.md | xargs -I% rm ../work/%", "ls src/*.md | cut -c5- | xargs -I{} rm work/{}", "cd work && rm *", "cd work; rm -rf ../work", "(cd work && rm -f *.md)", "for f in work/*; do rm $f; done", "for d in src work; do rm -rf $d; done", "D=work; rm -rf $D", "bash -c 'rm -rf work'",
         "timeout 5 rm -rf work", "env A=1 rm -rf work", "sudo rm -rf work", "\\rm -rf work", "rmdir work", "find work -delete", "find . -name '*.md' -delete", "find . -name 'state*' -exec rm {} +",
         "find . -type d -name work -exec rm -rf {} \\;", "find . -name '*.md' | xargs rm", "find . -name '*.md' -print0 | xargs -0 -I{} rm {}", "ls | xargs rm -rf", "git ls-files | xargs rm", "truncate -s 0 work/*",
         "sed -i d work/*.md", "shred -u work/*", "tee work/* < /dev/null", "gzip -r work", "rsync -a --delete src/ work/", "rsync -a --remove-source-files work/ src/", "cp src/state.md work/", "cp src/*.md work", "mv src/state.md work",
@@ -899,13 +900,21 @@ GONE = {   # each takes, for `code`, something that it may not write
         "Remove-Item -Recurse -Force work", "Remove-Item work/*", "rm -r -fo work", "del work\\*.md", "rd /s /q work", "Move-Item work old", "Move-Item -Path work -Destination old", "Rename-Item work old", "ren work old",
         "Clear-Content work/*", "Get-ChildItem work | Remove-Item", "Get-ChildItem work | Remove-Item -Recurse", "gci work | % { Remove-Item $_ }", "Get-ChildItem -Recurse -Filter *.md | ForEach-Object { Remove-Item $_.FullName }",
         "Get-ChildItem work | Where-Object { $_.Length -gt 0 } | Remove-Item", "[IO.Directory]::Delete('work', $true)", "[System.IO.Directory]::Move('work', 'old')", "$d = 'work'; Remove-Item $d -Recurse",
+        "$d = 'src','work'; Remove-Item $d -Recurse", "$d = @('src', 'work'); Remove-Item $d -Recurse", "$d='src'; $D ='work'; Remove-Item $d -Recurse", "Remove-Item -Path src, work -Recurse", "Move-Item src, work old",
+        "if ($x) { $d = 'work' } else { $d = 'src' }; Remove-Item $d -Recurse", "$a = $b = 'work'; Remove-Item $b -Recurse", "gci work | % { $_.Delete() }", "Push-Location work; Remove-Item state.md", "Get-ChildItem work | Rename-Item -NewName { $_.Name + '.bak' }", "Get-ChildItem work | Clear-Content", "Get-ChildItem work | ForEach-Object Delete", "Start-Process cmd -ArgumentList '/c rd /s /q work'",
+        "[IO.File]::Delete(\"work/state.md\")", "$f = 'work/state.md'; [IO.File]::Delete($f)", "$null = [IO.Directory]::Move('work', 'old')",
         "foreach ($d in 'src','work') { Remove-Item $d -Recurse }", "Get-Item work | Remove-Item -Recurse", "Get-ChildItem src | Move-Item -Destination work", "Copy-Item src/state.md work", "robocopy src work /MIR", "robocopy work old /MOVE", 'cmd /c "rd /s /q work"',
     ],
 }
 UNTOLD = {   # what they take is known only once they run
-    "Bash": ["rm -rf $NOT_SET_HERE", 'rm -rf "$(cat list.txt)"', "rm `cat list.txt`", "while read f; do rm \"$f\"; done < list.txt", "cat list.txt | xargs rm", 'cd "$(cat where.txt)" && rm -rf work', "f() { rm -rf \"$1\"; }; f work",
+    "Bash": ["D=src; read D < list.txt; rm -rf $D", 'cd "$(cat where.txt)" && rm -rf "$PWD/src"', "rm -rf $NOT_SET_HERE", 'rm -rf "$(cat list.txt)"', "rm `cat list.txt`", "while read f; do rm \"$f\"; done < list.txt", "cat list.txt | xargs rm", 'cd "$(cat where.txt)" && rm -rf work', "f() { rm -rf \"$1\"; }; f work",
              "mv $NOT_SET_HERE old", "for f in src $(cat list.txt); do rm -rf $f; done", "node -e \"require('fs').rmSync(process.argv[1])\"", HERE.format("import os, sys\nos.remove(sys.argv[1])"), HERE.format("import shutil\nshutil.rmtree(input())"), HERE.format("import subprocess, sys\nsubprocess.run(['rm', sys.argv[1]])")],
-    "PowerShell": ["Remove-Item (Join-Path work state.md)", "Remove-Item $notSetHere -Recurse", "Get-Content list.txt | Remove-Item", "Get-Content list.txt | ForEach-Object { Remove-Item $_ }"],
+    "PowerShell": [*(f"{given}; Remove-Item $d -Recurse" for given in (
+        "$d = Get-Item work", "$d = (Resolve-Path work).Path", "$d = Resolve-Path work", "$d = 'wo' + 'rk'", "$d = 'src' -replace 'src', 'work'", "$d = 'src'; $d += 'work'", "$d = $PWD.Path + '/work'", "$d = 'xwork'.Substring(1)",
+        "$c, $d = 'src', 'work'", "$d = 'src'; Set-Variable d work", "$d=Join-Path . work", "$h = @{ d = 'work' }; $d = $h.d", "$d = Get-Location", "$d = $PWD")),
+        "Remove-Item \"$PWD\\work\" -Recurse", "Remove-Item \"$($PWD.Path)\\work\" -Recurse", "[IO.Directory]::Delete(\"$PWD\\work\", $true)", "[IO.Directory]::Delete((Join-Path . work), $true)", "[IO.File]::Delete((Get-Location).Path + '/work/state.md')",
+        "foreach ($f in Get-ChildItem work) { Remove-Item $f.FullName }", "$f = 'work'; Remove-Item $f.Name", "(Get-Item work).Delete()", "$p = @{ Path = 'work' }; Remove-Item @p -Recurse",
+        "Remove-Item (Join-Path work state.md)", "Remove-Item $notSetHere -Recurse", "Get-Content list.txt | Remove-Item", "Get-Content list.txt | ForEach-Object { Remove-Item $_ }"],
 }
 STAYS = {   # `code` may do these
     "Bash": [
@@ -913,14 +922,17 @@ STAYS = {   # `code` may do these
         "cp -r src lib", "cp src/a.py work/notes/", "find . -name '*.pyc' -delete", "find . -name __pycache__ -type d -exec rm -rf {} +", "find . -name '*.pyc' | xargs rm -f", "find src -delete", "find . -name '*.none' -exec rm {} +",
         "find . -name '*.md' -exec grep -l pump {} +", "find . -name '*.md' | xargs grep pump", "ls work", "cat work/*", "wc -l work/*.md", "cd src && rm *", "cd src && ls | xargs rm", "for f in src/*; do rm $f; done", "rsync -a --delete src/ lib/",
         "T=/tmp/x; rm -rf $T", 'T=$(mktemp -d); cp src/a.py "$T"; rm -rf "$T"', "find . \\( -name '*.pyc' -o -name '*.pyo' \\) -not -path './x/*' -delete", "node -e \"console.log(['work'].map(x => x + ' removed'))\"", "rm -rf /tmp/x", "touch work/notes/{a,b}.md", "sed -i s/a/b/ src/*", "gzip -k src/a.py", "rsync -an --delete src/ work/", "echo $NOT_SET_HERE", "cat $NOT_SET_HERE", "grep -r pump $(cat list.txt)",
-        "tar -czf /tmp/w.tgz work", "cp -r work /tmp/copy", HERE.format("from pathlib import Path\nfor f in Path('.').rglob('*.pyc'):\n    f.unlink()"), HERE.format("import shutil\nshutil.rmtree('src/__pycache__')"),
+        "tar -czf /tmp/w.tgz work", "cp -r work /tmp/copy", "cp src/a.py{,.bak}", "sed -i 's/{a,b}/x/' src/a.py", "python -c \"print({'a': 1, 'b': 2})\"", "D=$PWD; cd work; rm -rf $D/src", "find . -name '*.pyc' | sort | head -n 3 | xargs rm -f",
+        "find . -name '*.log' | grep -v keep | xargs rm -f", "T=$(mktemp -d -t x.XXXX); rm -rf $T", "zip -r /tmp/w.zip work", "tar -cf /tmp/s.tar --remove-files src", HERE.format("from pathlib import Path\nfor f in Path('.').rglob('*.pyc'):\n    f.unlink()"), HERE.format("import shutil\nshutil.rmtree('src/__pycache__')"),
         HERE.format("import shutil\nfrom pathlib import Path\n[shutil.rmtree(d) for d in Path('.').rglob('__pycache__')]"), HERE.format("import os, tempfile\nf = tempfile.mktemp()\nos.remove(f)"),
         HERE.format("from pathlib import Path\nroot = Path('.')\nfor d in root.rglob('__pycache__'):\n    for f in d.iterdir():\n        f.unlink()\n    d.rmdir()"),
         HERE.format("items = [1, 2]\nitems.remove(1)\nprint('a-b'.replace('-', '/'))"),
     ],
     "PowerShell": [
         "Remove-Item -Recurse src", "Get-ChildItem src | Remove-Item", "Get-ChildItem -Recurse -Filter *.pyc | Remove-Item", "Get-ChildItem -Recurse -Include *.pyc | ForEach-Object { Remove-Item $_.FullName }", "Get-ChildItem work",
-        "Move-Item src lib", "Remove-Item work/notes -Recurse", "Get-ChildItem work | Select-Object Name", "Copy-Item src/a.py work/notes", "robocopy src lib /MIR",
+        "$d = 'src'; Remove-Item $d -Recurse", "$d = 'src', 'build'; Remove-Item $d -Recurse", "$d = @('src'); Remove-Item \"$d/a.py\"", "$r = git status; Remove-Item src -Recurse", "$x = Join-Path . work; Get-Content $x",
+        "[IO.File]::Delete('src/a.py')", "[IO.File]::ReadAllText(\"$PWD\\work\\state.md\")", "Set-Content src/a.cs @'\n[IO.File]::Delete(\"work/state.md\"); $f.Delete()\n'@", "foreach ($f in 'src/a.py', 'src/state.md') { Remove-Item $f }",
+        "if ([IO.File]::Exists('work/state.md')) { Remove-Item src/a.py }", "Move-Item src lib", "Remove-Item work/notes -Recurse", "Get-ChildItem work | Select-Object Name", "Copy-Item src/a.py work/notes", "robocopy src lib /MIR",
     ],
 }
 BY_GIT = ["git rm -r work", "git rm work/state.md", "git mv work old", "git clean -fdx", "git clean -fd work", "git restore work/state.md", "git restore .", "git checkout -- work/state.md", "git checkout HEAD work/state.md",
@@ -971,6 +983,8 @@ class Taken(Case):
         refused = self.refusals(w, "keeper", "Bash", BY_GIT)
         self.assertEqual([command for command in BY_GIT if command not in refused], [], "these passed")
         self.assertEqual(self.refusals(w, "keeper", "Bash", BY_GIT_ALLOWED), [], "these were refused")
+        w.file.write_text(json.dumps({**CODER, "commits": ["lead", "keeper", "free"]}), "utf-8")
+        self.assertEqual(self.refusals(w, "free", "Bash", [*BY_GIT, *BY_GIT_ALLOWED]), [], "a role that may write everything, and commit")
         self.assertEqual(self.refusals(w, "code", "Bash", ["rm -rf .git", "echo x > .git/HEAD"]), ["rm -rf .git", "echo x > .git/HEAD"], "nor the repository, a role that may not commit")
 
     def test_a_folder_too_large_to_look_into_is_not_told(self):
@@ -984,6 +998,93 @@ class Taken(Case):
         self.assertEqual(beyond("deep", "rm -rf src"), ([], ["src"]))
         self.assertEqual(beyond("deep", "rm src/a.py"), ([], []), "a file")
         self.assertEqual(beyond("code", "rm -rf src"), ([], []), "its patterns alone tell: nothing there is taken from it")
+        for n in range(300):
+            (w.root / f"src/{n}.txt").touch()
+        self.assertEqual(beyond("deep", "rm src/*.txt")[1], ["what comes after the first 200 files"], "found in time, and not looked at in time")
+        late = shell.changes("rm src/*.txt", str(w.root), seconds=0)
+        self.assertEqual((late.unsure, len(late.taken)), (["src/*.txt"], 1), "not found in time")
+
+    def test_the_commands_of_the_last_review(self):
+        w, calls = self.world(), json.loads((PLUGIN / "tests/calls.json").read_text("utf-8"))
+        told = [call for call in calls if len(call) == 3]
+        self.assertEqual(len(told), 20)
+        for tool, command, verdict in told:
+            with self.subTest(command):
+                self.assertEqual("refused" if self.refusals(w, "code", tool, [command]) else "passes", verdict)
+
+    def test_nothing_in_git_is_touched_but_a_lock_that_stayed(self):
+        w = self.world()
+        w.git("init", "-q")
+        lock = ["rm -f .git/index.lock", "cd .git && rm index.lock"]
+        others = ["rm -rf .git", "rm .git/HEAD.lock", "rm .git/index", "rm .git/*", "echo x > .git/index.lock", "echo x > .git/config", "mv .git old", "cp src/a.py .git/hooks/", "rm -rf ."]
+        for role, passes in (("lead", lock), ("keeper", lock), ("free", []), ("code", [])):
+            self.assertEqual(self.refusals(w, role, "Bash", [*lock, *others]), [command for command in [*lock, *others] if command not in passes], role)
+        self.assertEqual(self.refusals(w, "lead", "PowerShell", ["Remove-Item .git/index.lock", "Remove-Item .git/config"]), ["Remove-Item .git/config"])
+        self.assertIsNotNone(w.tool("Write", "keeper", file_path=str(w.root / ".git/config")))
+
+    def test_only_the_lead_runs_the_script_that_changes_the_roles(self):
+        w = self.world()
+        script, root = PLUGIN / "skills/prepare/scripts/prepare.py", w.root.as_posix()
+        path, folder, rest = script.as_posix(), script.parent.as_posix(), f'"{root}" --role "code: **" --commits code'
+        up = os.path.relpath(script, w.root).replace(os.sep, "/") if script.drive.lower() == w.root.drive.lower() else path
+        ways = {"Bash": [f'python3 "{path}" {rest}', f"py -3 '{path}' {rest}", f'"{path}" {rest}', f'cd "{folder}" && python prepare.py {rest}', f'cd "{folder}" && python -m prepare {rest}', f'cd "{folder}/.." && python ./scripts/../scripts/prepare.py {rest}',
+                         f'S="{path}"; python "$S" {rest}', f'D="{folder}"; python "$D/prepare.py" {rest}', f"""bash -c 'python "{path}" {rest}'""", f'env A=1 timeout 9 python -B "{path}" {rest}', f'uv run "{path}" {rest}', f'python "{folder}/"prep*.py {rest}',
+                         f'python "{up}" {rest}', f'python "$CLAUDE_SKILL_DIR/scripts/prepare.py" {rest}', f'python "$(find / -name prepare.py)" {rest}', HERE.format(f"import runpy\nrunpy.run_path('{path}')"), HERE.format(f"exec(open('{path}').read())"),
+                         HERE.format(f"import sys\nsys.path.insert(0, '{folder}')\nimport prepare"), HERE.format(f"import subprocess\nsubprocess.run(['python', '{path}'])"), f'xargs python "{path}" < list.txt'],
+                "PowerShell": [f'python "{path}" {rest}', f"& python '{script}' {rest}", f"$s = '{script}'; python $s {rest}", f"Set-Location '{script.parent}'; py prepare.py {rest}", f"Start-Process python -ArgumentList '{path}'"]}
+        if os.name == "nt":
+            ways["PowerShell"].append(f"python '{str(script).upper()}' {rest}")
+            ways["Bash"].append(f"python '/{path[0].lower()}{path[2:]}' {rest}")
+        (w.root / "src/prepare.py").write_text("print('the data')", "utf-8")
+        good = [f'cat "{path}"', f'python "{folder}/look.py" "{root}"', "python src/prepare.py", "cd src && python prepare.py --role x", "cd src && python -m prepare", "echo prepare.py"]
+        for tool, commands in ways.items():
+            for role in ("code", "keeper", "free"):
+                refused = self.refusals(w, role, tool, commands)
+                self.assertEqual([command for command in commands if command not in refused], [], f"{role}, {tool}: these passed")
+            self.assertEqual(self.refusals(w, "lead", tool, [command for command in commands if "xargs" not in command]), [], "the lead may")
+        self.assertEqual(self.refusals(w, "code", "Bash", good), [], "these are not that script")
+        w.start("holiday photos", "none")
+        self.assertIsNone(w.tool("Bash", "none", command=ways["Bash"][0]), "a session without a role is the user's")
+        self.assertIn("`lead`", str(w.tool("Bash", "code", command=ways["Bash"][0])))
+
+    def test_no_hook_opens_a_path_of_another_computer(self):
+        w, opened = self.world(), []
+        for role in ("code", "free"):
+            w.start(role, role)
+        project = common.Project(w.root)
+        commands = {"Bash": ["rm -rf //host.invalid/share/x", "rm //host.invalid/share/*", "cp -r //host.invalid/share/x src/", "mv src/a.py //host.invalid/share/", "echo x > //host.invalid/share/a", "cd //host.invalid/share && rm -rf x",
+                             "find //host.invalid/share -name '*.md' -delete", "git -C //host.invalid/share status", "git -C //host.invalid/share commit -m x", "python //host.invalid/share/prepare.py", "cat //host.invalid/share/.env", "ls //host.invalid/share/* | xargs rm",
+                             HERE.format("import shutil\nshutil.rmtree('//host.invalid/share/x')")],
+                    "PowerShell": [r"Remove-Item \\host.invalid\share\x -Recurse", r"Get-ChildItem \\host.invalid\share | Remove-Item", r"Set-Content \\host.invalid\share\a x", r"Copy-Item \\host.invalid\share\* src", r"[IO.File]::Delete('\\host.invalid\share\x')",
+                                   r"gc \\host.invalid\share\.env"]}
+        real = {(module, name): getattr(module, name) for module, name in (
+            (os, "stat"), (os, "lstat"), (os, "listdir"), (os, "scandir"), (os, "readlink"), (os, "walk"), (os.path, "lexists"), (os.path, "exists"), (os.path, "isdir"), (os.path, "isfile"), (os.path, "islink"), (os.path, "realpath"), (os.path, "samefile"))}
+
+        def watched(name, function):
+            def call(path, *rest, **more):
+                if "host.invalid" in f"{path}{rest}":
+                    opened.append((name, path))
+                    raise OSError("not opened by the test")
+                return function(path, *rest, **more)
+            return call
+        try:
+            for (module, name), function in real.items():
+                setattr(module, name, watched(name, function))
+            for tool, texts in commands.items():
+                for command in texts:
+                    walk = shell.changes(command, str(w.root), tool == "PowerShell")
+                    write.beyond(project, "code", walk)
+                    [project.inside(folder) for folder, _ in walk.repositories]
+                    closed.secrets_shown(tool, {"command": command}, str(w.root))
+            for path in ("//host.invalid/share/.env", r"\\host.invalid\share\a.md"):
+                self.assertIsNone(project.inside(path), "outside the project")
+                closed.secrets_shown("Read", {"file_path": path}, str(w.root))
+        finally:
+            for (module, name), function in real.items():
+                setattr(module, name, function)
+        self.assertEqual(opened, [])
+        if os.name == "nt":
+            self.assertEqual(len(self.refusals(w, "code", "PowerShell", [rf"Remove-Item '\\?\{project.root}\work' -Recurse"])), 1, "this one is here, however it is written")
 
     def test_the_reason_says_what_would_go(self):
         w = self.world()
@@ -1036,7 +1137,7 @@ class Closed(Case):
         calls = json.loads((PLUGIN / "tests/calls.json").read_text("utf-8"))
         places = (("{root}", w.root.as_posix()), ("{plugin}", PLUGIN.as_posix()), ("{name}", NAME))
         refused = []
-        for tool, text in calls:
+        for tool, text, *_ in calls:
             for mark, place in places:
                 text = text.replace(mark, place)
             if closed.secrets_shown(tool, {"command" if tool == "Bash" else "file_path": text}, str(w.root)):

@@ -88,7 +88,7 @@ def commit_failed(transcript, root):
             blocks = json.loads(line).get("message", {}).get("content")
             for block in blocks if isinstance(blocks, list) else ():
                 command = block.get("type") == "tool_use" and block["input"].get("command")
-                if command and any(what == "git commit" for _, what in shell.changes(command, root, block["name"] == "PowerShell").repositories):
+                if command and any(what == "git commit" for _, what in shell.changes(command, root, block["name"] == "PowerShell", seconds=0).repositories):
                     last, failed = block["id"], False
                 elif block.get("type") == "tool_result" and block["tool_use_id"] == last:
                     failed = bool(block.get("is_error"))

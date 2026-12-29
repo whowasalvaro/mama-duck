@@ -12,24 +12,33 @@ import os
 import re
 import time
 
-from common import braces, linked
+from common import PLUGIN, braces, far, folded, unprefixed
 
 UNKNOWN = "\0"                                        # stands for text that only exists while the command runs
 VARIABLE = re.compile("\x02(.+?)\x03")                # a variable inside a word
 FOUND = "\x02{}\x03"                                  # what `find` or `xargs` puts in place of {}
 NOWHERE = re.compile(r"/dev/(null|std\w+|tty|fd/\d+)|nul|\$null|-|&\d", re.I)
-ASSIGNED = re.compile(r"([A-Za-z_]\w*)(?<!\+)=(.*)", re.S)
-ADDED = re.compile(r"([A-Za-z_]\w*)\+=(.*)", re.S)
-DOTNET = re.compile(r"""\[(?:System\.)?IO\.(?:File|Directory)\]::(\w+)\(\s*(["'])(.*?)\2(?:\s*,\s*(["'])(.*?)\4)?""", re.I)
+ASSIGNED = re.compile(r"([A-Za-z_]\w*)(\+?)=(.*)", re.S)
+GIVES = re.compile(r"(\+|-|\*|/|%|\?\?)?=(?!=)")      # what gives a value to a variable of PowerShell
+METHOD = re.compile(r"(\]::|\.)(\w+)$")
+TEXTS = r"\s*(?:(?:'[^']*'|\"[^\"$`]*\")\s*(?:,\s*)?)*"
+# In a word of bash, braces in quotes are text, and the others are kept under these marks until the word ends.
+MARKED = str.maketrans("{,}", "\x04\x05\x06")
+UNMARKED = str.maketrans("\x04\x05\x06", "{,}")
+SWAPPED = {**MARKED, **UNMARKED}
 PATH_LIKE = re.compile(r"[\w .()@~:-]*[/\\][\w .()@~:/\\-]*")
 INLINE = {"node", "deno", "ruby", "php", "perl"}      # with -e: code that is only searched for the paths it quotes
 INLINE_WRITES = re.compile(r"write|append|copy|mkdir|open\W.*[>'\"][wa>]", re.I | re.S)
-MOST = 5_000                                          # texts that a word can stand for
+MOST = 100_000                                          # texts that a word can stand for
 SECONDS = 10                                          # to look into folders; the hook has 30
 WILD = re.compile(r"[*?\[]")
 INLINE_TAKES = re.compile(r"unlink|\brename|\b(rm|remove|delete)\w*\s*\(", re.I)
 INLINE_FILES = re.compile(r"unlink|\brm(dir|tree)?(Sync|_rf?)?\s*\(")   # these remove files, and nothing else is called so
 BLOCKS = {"if", "elseif", "foreach", "for", "while", "until", "switch", "=", "return"}   # in PowerShell, a ( after them is no argument
+PREPARE = "/skills/prepare/scripts/prepare.py"         # in this plugin: it changes the roles
+READERS = set("""cat head tail less more wc ls stat file grep egrep fgrep rg diff cmp echo printf test [ sed awk git find sha1sum sha256sum md5sum
+    dir type gc get-content gci get-childitem get-item test-path select-string sls write-output write-host cd""".split())
+PASSES = {"grep": "viEFPxwz", "egrep": "viwx", "fgrep": "viwx", "sort": "runzfV", "uniq": "diuz", "head": "nz0-9", "tail": "nz0-9"}   # what gives some of the names that it gets
 LEADING = {"if", "then", "else", "elif", "do", "while", "until", "!", "time"}    # another command follows them
 
 
@@ -37,6 +46,8 @@ class Command:
     def __init__(self):
         self.words, self.files, self.text = [], [], ""   # its words; the files it is sent to; what it is fed
         self.is_fed = self.is_inner = False              # after a |; inside the { } of PowerShell
+        self.bare, self.given = [], None                 # of PowerShell: which words are not text in quotes; (variables, what they get)
+        self.values_at, self.is_whole = 0, True          # where that begins in the words; whether it takes the place of what they had
 
 
 def after_document(source, start, mark):
@@ -90,6 +101,8 @@ def matches(path, until, is_power):
     folder, name = os.path.split(path)
     if not WILD.search(path) or folder == path:
         return [path] if os.path.lexists(path) else []
+    if time.monotonic() >= until:
+        raise TooMuch
     found = []
     for at in matches(folder, until, is_power):
         if name == "**":
@@ -103,6 +116,21 @@ def matches(path, until, is_power):
     return found
 
 
+def arguments(source):
+    """What is between the parentheses of a call, cut at its commas."""
+    found, start, i = [], 0, 0
+    while i < len(source):
+        if source[i] in "'\"":
+            i = source.find(source[i], i + 1) if source.find(source[i], i + 1) > 0 else len(source)
+        elif source[i] == "(":
+            i = closing(source, i + 1)
+        elif source[i] == ",":
+            found.append(source[start:i])
+            start = i + 1
+        i += 1
+    return [*found, source[start:]] if source.strip() else []
+
+
 class Reader:
     """Cuts a script into commands. `inner` holds the scripts found inside $( ) and ` `."""
 
@@ -110,6 +138,7 @@ class Reader:
         self.source, self.is_power, self.at = source, is_power, 0
         self.commands, self.inner = [], []
         self.command, self.word, self.role, self.waiting, self.depth = Command(), None, "word", [], 0
+        self.is_bare = False
         while self.at < len(source):
             self.step()
         self.end_command()
@@ -123,22 +152,60 @@ class Reader:
         return len(self.source) if found < 0 else found
 
     def end_word(self):
-        word, role = self.word, self.role
+        word, role, is_bare = self.word, self.role, self.is_bare
         if word is None:
             return
-        self.word, self.role = None, "word"
+        self.word, self.role, self.is_bare = None, "word", False
+        if self.is_power:
+            words = [UNKNOWN if is_bare and re.fullmatch(r"@\w+", word) else word]   # Remove-Item @given
+        else:
+            words = [one.translate(UNMARKED) for one in itertools.islice(braces(word.translate(SWAPPED)), MOST)]
         if role == "word":
-            self.command.words.append(word)
+            self.command.words += words
+            self.command.bare += [is_bare] * len(words)
         elif role == "file":
-            self.command.files.append(word)
+            self.command.files += words
         elif role == "text":
-            self.command.text = word
+            self.command.text = words[0]
         elif role == "mark":
-            self.waiting.append((word, self.command))
+            self.waiting.append((words[0], self.command))
+
+    def settle(self):
+        """What a command of PowerShell gives to its variables: it is told if it is a text in quotes, a variable or a list of them."""
+        command = self.command
+        if not command.values_at and [word.lower() for word in command.words[1:2]] == ["in"] and VARIABLE.fullmatch(command.words[0]):
+            command.values_at = 2   # foreach ($x in ...)
+        at = command.values_at
+        if not at:
+            return
+        values = command.words[at:]
+        is_told = command.is_whole and bool(values) and not any(command.bare[at:])
+        command.given = VARIABLE.findall(" ".join(command.words[:at])), "".join(values).split(",") if is_told else [UNKNOWN]
+        command.words = [] if is_told else values
+
+    def gives(self):
+        """The = or += that comes next, if it gives a value to the variables of PowerShell that go before it."""
+        before = [*self.command.words, *([] if self.word is None else [self.word])]
+        return before and all(word == "=" or VARIABLE.search(word) for word in before) and GIVES.match(self.source, self.at)
+
+    def call(self, method):
+        """A call in PowerShell, [IO.File]::Delete('a') or $file.Delete(), as a command: its name, what it is called on, its arguments."""
+        end = closing(self.source, self.at + 1)
+        command, owner = Command(), self.word[:method.start()] + ("]" if method[1] == "]::" else "")
+        command.words = [f"{'::' if owner.endswith(']') and method[1] == ']::' else '.'}{method[2].lower()}", owner or UNKNOWN]
+        for argument in arguments(self.source[self.at + 1:end]):
+            read = Reader(argument.strip(), True)
+            is_text = len(read.commands) == 1 and isinstance(read.commands[0], Command) and read.commands[0].bare == [False]
+            command.words.append(read.commands[0].words[0] if is_text else UNKNOWN)
+            self.inner += [] if is_text else [argument]
+        self.commands.append(command)
+        self.word, self.is_bare, self.at = UNKNOWN, True, end + 1
 
     def end_command(self, mark=None):
         self.end_word()
-        if self.command.words or self.command.files:
+        if self.is_power:
+            self.settle()
+        if self.command.words or self.command.files or self.command.given:
             self.commands.append(self.command)
         self.command, self.role = Command(), "word"
         self.command.is_inner = self.depth > 0
@@ -153,6 +220,22 @@ class Reader:
             end = self.upto(f"\n{ahead}@", i)
             self.add(source[source.index("\n", i) + 1:end])
             self.at = end + 3
+        elif self.is_power and c in "=+-*/%?" and self.gives():
+            sign = self.gives()
+            self.end_word()
+            self.command.words.append("=")
+            self.command.bare.append(True)
+            self.command.values_at = len(self.command.words)
+            self.command.is_whole = self.command.is_whole and sign.group() == "="
+            self.at = sign.end()
+        elif self.is_power and self.word is None and source.startswith("@(", i):   # a list
+            end = closing(source, i + 2)
+            is_text = re.fullmatch(TEXTS, source[i + 2:end])
+            self.inner += [] if is_text else [source[i + 2:end]]
+            self.add(",".join(text[1:-1] for text in re.findall(r"'[^']*'|\"[^\"]*\"", source[i + 2:end])) if is_text else UNKNOWN)
+            self.at = end + 1
+        elif self.is_power and c == "(" and self.word is not None and METHOD.search(self.word):
+            self.call(METHOD.search(self.word))
         elif c == escape:
             self.add("" if ahead == "\n" else ahead)
             self.at += 2
@@ -209,7 +292,8 @@ class Reader:
             self.depth = max(0, self.depth - self.is_power)
             self.at += 1
         else:
-            self.add(c)
+            self.add(c if self.is_power else c.translate(MARKED))
+            self.is_bare = self.is_bare or c != ","
             self.at += 1
 
     def arithmetic(self):
@@ -239,13 +323,13 @@ class Reader:
                 self.add(following if self.is_power or following in '"\\$`' else c + following)
                 self.at += 2
             elif c == "$" or c == "`":
-                self.substitute()
+                self.substitute(is_quoted=True)
             else:
                 self.add(c)
                 self.at += 1
         self.at += 1
 
-    def substitute(self):
+    def substitute(self, is_quoted=False):
         """A variable, a $( ) or a ` `, at the current place."""
         source, i = self.source, self.at
         name = re.compile(r"\$\{?(env:\w+|\w+)(\})?", re.I).match(source, i)
@@ -260,14 +344,20 @@ class Reader:
         elif source.startswith("$(", i):
             end = closing(source, i + 2)
             self.inner.append(source[i + 2:end])
-            self.add("/tmp/new" if re.fullmatch(r"\s*mktemp( +-[dqu]+)*\s*", self.inner[-1]) else UNKNOWN)
+            made = re.fullmatch(r"\s*mktemp((?: +-[dqut]+)*)(?: +([\w./~-]+X{3,}[\w.-]*))?\s*", self.inner[-1])
+            self.add(UNKNOWN if not made else ("/tmp/" if "t" in made[1] or not made[2] else "") + (made[2] or "new"))
             self.at = end + 1
         elif source.startswith("${", i) and not (name and name[2]):   # ${name%.md}
             self.add(UNKNOWN)
             self.at = self.upto("}", i) + 1
         elif name:
-            self.add(f"\x02{name[1]}\x03")
             self.at = name.end()
+            is_env = name[1].lower().startswith("env:")
+            self.add(f"\x02{name[1].lower() if self.is_power and not is_env else name[1]}\x03")
+            part = self.is_power and not is_quoted and re.compile(r"(?:\.(\w+)|\[[^\]]*\])(?!\w*\()").match(source, self.at)
+            if part:   # $_.FullName is what $_ is; any other part of a variable, only PowerShell knows
+                self.at = part.end()
+                self.add("" if name[1] == "_" and (part[1] or "").lower() in ("fullname", "pspath") else UNKNOWN)
         else:
             self.add("" if source[i + 1:i + 2] in "'\"" and not self.is_power else "$")
             self.at += 1
@@ -350,6 +440,14 @@ UNIX = {
 }
 
 
+def packed_away(args):
+    """tar and zip: the files that they remove once they are in the archive."""
+    if "--remove-files" in args:
+        files = loose(args[1:] if re.match(r"[a-zA-Z]+$", args[0]) else args, "-f --file -C --directory -T -X --exclude")
+        return [f"{folder}/{file}" for folder in valued(args, "-C", "--directory") or ["."] for file in files]
+    return loose(args)[1:] if any(re.match(r"-[a-zA-Z]*m[a-zA-Z]*$|--move$", arg) for arg in args) else []
+
+
 def is_dry(args):
     return any(re.match(r"-[a-zA-Z]*n|--dry-run$", arg) for arg in args)
 
@@ -384,8 +482,14 @@ SWITCHES = re.compile(r"-(f|fo.*|rec.*|app.*|nocl.*|non.*|pas.*|wh.*|conf.*|verb
 
 
 def parameters(args):
-    """PowerShell's arguments: {name: value} and the rest."""
-    named, rest, i = {}, [], 0
+    """PowerShell's arguments: {name: value} and the rest. A list, a, b, is one."""
+    joined = []
+    for arg in args:
+        if joined and (joined[-1].endswith(",") or arg.startswith(",")):
+            joined[-1] += arg
+        else:
+            joined.append(arg)
+    args, named, rest, i = joined, {}, [], 0
     while i < len(args):
         arg = args[i]
         if not re.match(r"-[A-Za-z]", arg):
@@ -415,12 +519,11 @@ PATHS = ("path", "literalpath", "filepath")
 CMDLETS = {
     ("set-content", "sc", "add-content", "ac", "out-file", "tee-object", "tee", "export-csv", "epcsv", "export-clixml",
      "start-transcript", "new-item", "ni", "mkdir", "md"): cmdlet(*PATHS),
-    ("clear-content", "clc"): cmdlet(*PATHS, places=99),
     ("expand-archive", "compress-archive"): cmdlet("destinationpath", start=1),
     ("invoke-webrequest", "iwr", "curl", "wget", "invoke-restmethod", "irm"): cmdlet("outfile", places=0),
 }
 POWER = {name: writer for names, writer in CMDLETS.items() for name in names}
-REMOVERS = {"remove-item", "ri", "rm", "del", "erase", "rd", "rmdir"}
+REMOVERS = {"remove-item", "ri", "rm", "del", "erase", "rd", "rmdir", "clear-content", "clc"}
 MOVERS = {"move-item", "mv", "move", "mi"}
 LISTERS = {"get-childitem", "gci", "ls", "dir", "get-item", "gi"}
 
@@ -458,6 +561,7 @@ def purged(args):
 
 
 SHARED_PLACES = {"robocopy": mirrored, "xcopy": mirrored}
+SHARED_TAKES = {"robocopy": purged, "tar": packed_away, "zip": lambda args: [] if "--remove-files" in args else packed_away(args)}
 
 
 # ---------- git and gh ----------
@@ -467,7 +571,7 @@ READS = set("""status diff log show ls-files ls-tree ls-remote cat-file rev-pars
     version whatchanged range-diff cherry fsck archive clone init --version --help""".split())
 SHOWS = {   # commands that only read with these first arguments; None: also with no argument
     "stash": ("list", "show"), "submodule": (None, "status", "summary"),
-    "remote": (None, "-v", "show", "get-url"), "worktree": ("list",), "notes": (None, "list", "show"),
+    "remote": (None, "-v", "--verbose", "show", "get-url"), "worktree": ("list",), "notes": (None, "list", "show"),
     "lfs": (None, "ls-files", "status", "env"),
     "apply": ("--check", "--stat", "--numstat", "--summary"), "bisect": ("log", "view"), "bundle": ("verify", "list-heads"),
 }
@@ -605,6 +709,8 @@ class Python:
             *module, name = self.name(node.func).split(".")
             if module == ["tempfile"]:
                 return ["/tmp/new"]
+            if self.name(node.func) in ("os.getcwd", "Path.cwd", "pathlib.Path.cwd"):
+                return ["."]
             if name in ("Path", "PurePath", "join", "str", "sorted", "list") or self.name(node.func) in ("glob.glob", "glob.iglob"):
                 return self.joined(node.args, "/", depth) if node.args else []
             if name in ("glob", "rglob", "iterdir") and isinstance(node.func, ast.Attribute):
@@ -674,31 +780,28 @@ class Python:
 # ---------- the walk ----------
 
 class Walk:
-    def __init__(self, folder, is_power):
+    def __init__(self, folder, is_power, seconds=None):
         self.folder, self.is_lost, self.is_power, self.folders, self.pushed = folder, False, is_power, [], []
         self.names, self.paths, self.repositories = {}, [], []
         self.taken, self.placed, self.unsure = [], [], []   # what goes; (source, where it is put); what goes and cannot be told
+        self.put_back = []   # what git removes or puts back as it was, .git itself left out
         self.listed = {}   # what `find` or Get-ChildItem would list, looked for only if something is done to it
-        self.is_fed, self.until = False, time.monotonic() + SECONDS
+        self.is_fed, self.until = False, time.monotonic() + (SECONDS if seconds is None else seconds)
+        self.home, self.is_vague, self.is_found = folder, False, False
+        self.is_preparing = False   # it runs the script that changes the roles
 
     def script(self, source, is_power=None, depth=6):
         if not depth:
             return
         outer = self.is_power
         self.is_power = is_power = outer if is_power is None else is_power
-        for match in DOTNET.finditer(source) if is_power else ():
-            method, path, other = match[1].lower(), match[3], match[5]
-            if re.match("delete|move", method):
-                self.take(path)
-            elif re.match("write|append|create|open(?!read|text)", method):
-                self.write(path)
-            if re.match("copy|move|replace", method) and other:
-                self.write(other)
+        self.is_vague = self.is_vague or is_power and bool(re.search(r"\b(function|filter|param)\b", source, re.I))   # its variables come from who calls it
         reader = Reader(source, is_power)
         for inner in reader.inner:
             before = self.folder, self.is_lost
             self.script(inner, depth=depth - 1)
             self.folder, self.is_lost = before
+        self.is_found = any(re.search(r"\bprepare\.py\b", inner, re.I) for inner in reader.inner)   # python "$(find . -name prepare.py)"
         for command in reader.commands:
             if command == "(":
                 self.folders.append((self.folder, self.is_lost))
@@ -710,58 +813,82 @@ class Walk:
                     for name in ("_", "{}"):
                         self.names.pop(name, None)
                         self.listed.pop(name, None)
+                elif command.is_fed and not is_power and not self.passes(command.words):   # what comes out of it are other names
+                    self.names.pop("{}", None)
+                    self.listed.pop("{}", None)
+                if command.given:
+                    held = [text for value in command.given[1] for text in self.held(value)]
+                    for name in command.given[0]:   # inside { }, of an `if`, it may be what it was
+                        self.names[name] = [*(self.names.get(name, []) if command.is_inner else []), *held]
                 for file in command.files:
                     self.write(file)
                 self.run(command.words, command.text, depth)
         self.is_power = outer
 
+    def passes(self, words):
+        """Whether a command gives, of the names that it is fed, some or all, as they came."""
+        program, args = re.split(r"[/\\]", words[0])[-1] if words else "", words[1:]
+        options = PASSES.get(program)
+        return program == "xargs" or options is not None and len(loose(args, "-n")) <= ("grep" in program) and all(
+            re.fullmatch(rf"-[{options}]+", arg) for arg in args if arg.startswith("-"))
+
+    def held(self, word):
+        """What a word stands for now, to be kept for a variable."""
+        return [*self.expand(word), *([] if self.is_told(word) else [UNKNOWN])]
+
     def expand(self, word):
         """What a word can be once its variables are filled in, or [] if that is not known."""
         if UNKNOWN in word:
             return []
-        if self.is_power:
-            word = re.sub("(\x02_\x03)\\.\\w+", r"\1", word)   # $_.FullName
         parts = VARIABLE.split(word)
         options = [[part] if i % 2 == 0 else self.variable(part) for i, part in enumerate(parts)]
-        texts = map("".join, itertools.product(*options))
-        return list(itertools.islice(texts if self.is_power else itertools.chain.from_iterable(map(braces, texts)), MOST))
+        return ["".join(parts) for parts in itertools.islice(itertools.product(*options), MOST)]
 
     def variable(self, name):
         if name in self.listed:
             self.names[name] = self.found(*self.listed.pop(name))
         if name in self.names:
-            return [value for word in self.names[name] for value in ([] if f"\x02{name}\x03" in word else self.expand(word))]
+            return [text for text in self.names[name] if UNKNOWN not in text]
         if name.lower() == "pwd":
-            return [self.folder]
+            return [] if self.is_lost else [self.folder]
         name = name[4:] if name.lower().startswith("env:") else "" if self.is_power or name in ("_", "{}") else name
         return [os.environ[name]] if name in os.environ else []
 
     def path(self, text):
         text = os.path.expanduser(text)
         if os.name == "nt":
-            text = re.sub(r"^/([a-zA-Z])(?=/|$)", r"\1:", text)   # /c/... of Git Bash
+            text = re.sub(r"^/([a-zA-Z])(?=/|$)", r"\1:", unprefixed(text))   # /c/... of Git Bash
             text += "/" if text.endswith(":") else ""
         return os.path.normpath(os.path.join(self.folder, text))
+
+    def near(self, test, path):
+        """What a test of the disk, such as os.path.isdir, says of a path. One of another computer is not asked for."""
+        return not far(path, self.home) and test(path)
+
+    def seen(self, path, word):
+        """What a path with wildcards names now. If there is no time to see it, what `word` names cannot be told."""
+        try:
+            return [] if far(path, self.home) else matches(path, self.until, self.is_power)
+        except TooMuch:
+            self.unsure.append(word)
+            return []
 
     def places(self, word):
         """The paths that a word names, those of its wildcards too."""
         found = [self.path(text) for text in self.expand(word)
                  if text and not NOWHERE.fullmatch(text) and not re.match(r"[^/\\]{2,}:", text)]   # host:path is elsewhere
-        try:
-            return list(dict.fromkeys(found + [path for wild in found if WILD.search(wild) for path in matches(wild, self.until, self.is_power)]))
-        except TooMuch:
-            self.unsure.append(word)
-            return found
+        return list(dict.fromkeys(found + [path for wild in found if WILD.search(wild) for path in self.seen(wild, word)]))
 
     def write(self, word):
         self.paths += self.places(word)
 
-    def is_told(self, word, depth=6):
-        """Whether all that a word can stand for is known."""
-        if UNKNOWN in word or not depth:
-            return False
-        return all(all(self.is_told(value, depth - 1) for value in self.names[name]) if name in self.names else bool(self.variable(name))
-                   for name in VARIABLE.findall(word))
+    def is_told(self, word):
+        """Whether all that a word can stand for is known. In PowerShell, only a text that the script itself gives to a variable."""
+        def is_known(name):
+            values = self.variable(name)
+            return bool(values) and not any(UNKNOWN in text for text in self.names.get(name, [])) and not (
+                self.is_power and name != "_" and (self.is_vague or name == "pwd"))
+        return UNKNOWN not in word and all(map(is_known, VARIABLE.findall(word)))
 
     def take(self, word):
         """A word that names what a command removes, moves or empties."""
@@ -770,7 +897,7 @@ class Walk:
             self.unsure.append(word)
         self.taken += self.places(word)
         if VARIABLE.search(word):   # F="a b"; rm $F
-            self.taken += [path for text in texts if " " in text for part in text.split() for path in matches(self.path(part), self.until, self.is_power)]
+            self.taken += [path for text in texts if " " in text for part in text.split() for path in self.seen(self.path(part), word)]
 
     def place(self, sources, target, is_content=False):
         """A copy or a move: it writes its target or, if that is a folder, what goes into it."""
@@ -779,23 +906,15 @@ class Walk:
             for source in sources:
                 is_all = source.endswith("/.") or is_content
                 for path in self.places(source):
-                    self.placed.append((path, at if is_all or not os.path.isdir(at) else os.path.join(at, os.path.basename(path))))
+                    self.placed.append((path, at if is_all or not self.near(os.path.isdir, at) else os.path.join(at, os.path.basename(path))))
 
     def run(self, words, text, depth):
         is_power, words = self.is_power, list(words)
         while words:
-            added = ADDED.fullmatch(words[0])
-            if added:
-                self.names[added[1]] = [word + added[2] for word in self.names.get(added[1], [UNKNOWN])]
-                words = words[1:]
-                continue
-            assigned = ASSIGNED.fullmatch(words[0]) or is_power and re.fullmatch("\x02(\\w+)\x03=(.*)", words[0], re.S)
+            assigned = not is_power and ASSIGNED.fullmatch(words[0])
             if assigned:
-                self.names[assigned[1]] = [assigned[2]]
+                self.keep(assigned)
                 words = words[1:]
-            elif is_power and words[1:2] == ["="] and VARIABLE.fullmatch(words[0]):
-                self.names[words[0][1:-1]] = words[2:3]
-                words = words[2:]
             elif words[0] in LEADING:
                 words = words[1:]
             else:
@@ -803,28 +922,35 @@ class Walk:
         if not words:
             return
         if words[0] == "for" and words[2:3] == ["in"]:
-            self.names[words[1]] = words[3:]
+            self.names[words[1]] = [text for word in words[3:] for text in self.held(word)]
             return
-        if words[1:2] == ["in"] and VARIABLE.fullmatch(words[0]):   # foreach ($name in ...)
-            self.names[words[0][1:-1]] = [part for word in words[2:] for part in word.split(",") if part]
+        if is_power and words[1:] and re.fullmatch(r"(::|\.)\w+", words[0]):
+            self.method(*words[:2], [*words[2:], UNKNOWN, UNKNOWN])
             return
         program = re.sub(r"\.exe$", "", re.split(r"[/\\]", (self.expand(words[0]) or [""])[0])[-1].lower())
         args = words[1:]
         self.ran(program, args, text)
-        if program in ("cd", "pushd", "chdir", "set-location", "sl"):
+        self.is_preparing = self.is_preparing or program not in READERS and (
+            any(map(self.is_prepare, words)) or self.is_found and any(UNKNOWN in word for word in words))
+        if program in ("cd", "pushd", "chdir", "set-location", "sl", "push-location"):
             targets = loose(args)
             known = self.expand(targets[0]) if targets and targets[0] != "-" else []
-            if program == "pushd":
+            if program in ("pushd", "push-location"):
                 self.pushed.append((self.folder, self.is_lost))
             if known:
                 self.is_lost = self.is_lost and not os.path.isabs(known[0])
                 self.folder = self.path(known[0])
             elif targets:
                 self.is_lost = True
-        elif program == "popd":
+        elif program in ("popd", "pop-location"):
             self.folder, self.is_lost = self.pushed.pop() if self.pushed else (self.folder, self.is_lost)
         elif program in ("export", "declare", "local", "readonly"):
-            self.names.update((found[1], [found[2]]) for found in map(ASSIGNED.fullmatch, args) if found)
+            for found in filter(None, map(ASSIGNED.fullmatch, args)):
+                self.keep(found)
+        elif program in ("read", "mapfile", "readarray") and not is_power:
+            self.names.update((name, [UNKNOWN]) for name in loose(args, "-d -n -N -p -t -u"))
+        elif program in ("set-variable", "sv", "new-variable", "nv"):
+            self.names = {name: [UNKNOWN] for name in self.names}
         elif program == "git":
             folder, sub, rest, is_change = git_change([(self.expand(arg) or [arg])[0] for arg in args])
             if is_change:
@@ -846,7 +972,7 @@ class Walk:
             self.find(args, text, depth)
         elif program == "start-process" or program in ("saps", "start") and is_power:
             named, rest = parameters(args)
-            given = [part for name, value in named.items() if name.startswith("arg") for part in value.split(",")]
+            given = [part for name, value in named.items() if name.startswith("arg") for part in value.replace(",", " ").split()]
             file = [value for name, value in named.items() if "filepath".startswith(name)]
             self.run([*file, *rest[:1], *given, *rest[1:]], text, depth)
         elif program in WRAPPERS:
@@ -857,7 +983,8 @@ class Walk:
             if program == "xargs":   # what it adds comes from another command: what `find` found, or something in this folder
                 if "{}" not in self.listed:
                     self.names["{}"] = ["."]
-                inner = [arg.replace("{}", FOUND) for arg in inner] if "{}" in inner else [*inner, FOUND]
+                mark = (valued(args[:at], "-I") or ["{}"])[0]
+                inner = [arg.replace(mark, FOUND) for arg in inner] if any(mark in arg for arg in inner) else [*inner, FOUND]
             self.run(inner, text, depth)
         else:
             code = " ".join(args)
@@ -868,26 +995,57 @@ class Walk:
                     if PATH_LIKE.fullmatch(quoted):
                         is_told = True
                         self.write(quoted)
-                    if is_taken and quoted and any(map(os.path.lexists, self.places(quoted))):
+                    if is_taken and quoted and any(self.near(os.path.lexists, path) for path in self.places(quoted)):
                         is_told = True
                         self.take(quoted)
                 if not is_told and INLINE_FILES.search(code):
                     self.unsure.append(f"an inline program of {program}")
             self.files(program, args, is_power)
 
+    def keep(self, assigned):
+        """name=text and name+=text of bash."""
+        before = self.names.get(assigned[1], [UNKNOWN]) if assigned[2] else [""]
+        self.names[assigned[1]] = [old + new for old in before for new in self.held(assigned[3])]
+
+    def method(self, name, owner, args):
+        """A call of PowerShell to a method: of a class, ::delete, or of what a variable or another command gave, .delete."""
+        is_disk = re.fullmatch(r"\[(?:System\.)?IO\.(?:File|Directory)\]", owner, re.I)
+        if re.match(r"::(delete|move)", name):
+            self.take(args[0])
+        elif name in (".delete", ".moveto") or name == ".foreach" and args[0].lower() in ("delete", "moveto"):
+            self.take(owner)
+        elif is_disk and re.match("::(write|append|create|replace|open(?!read|text))", name):
+            self.write(args[0])
+        if is_disk and re.match("::(copy|move|replace)", name):
+            self.write(args[1])
+
+    def is_prepare(self, word):
+        """Whether a word names the script of this plugin that changes the roles, in whatever copy of the plugin."""
+        if not self.is_told(word) and re.search(r"(^|[/\\\x03\0])prepare\.py$", word, re.I):
+            return True
+        for path in map(self.path, self.expand(word)):
+            text = path.replace(os.sep, "/")
+            if text.lower().endswith(PREPARE) or WILD.search(text) and fnmatch.fnmatchcase(folded(f"{PLUGIN.as_posix()}{PREPARE}"), folded(text)):
+                return True
+            if "~" in text and text.lower().endswith(".py") and self.near(os.path.realpath, path).replace(os.sep, "/").lower().endswith(PREPARE):
+                return True
+        return False
+
     def files(self, program, args, is_power):
         """What a program that is no shell nor wrapper writes, copies, moves and removes."""
         def of(own, shared=None):
             return own.get(program) or (shared or {}).get(program)
-        writes, takes, places = (of(POWER, SHARED), of(POWER_TAKES), of(POWER_PLACES, SHARED_PLACES)) if is_power else (
-            of(UNIX, SHARED), of(UNIX_TAKES), of(UNIX_PLACES, SHARED_PLACES))
+        writes, takes, places = (of(POWER, SHARED), of(POWER_TAKES, SHARED_TAKES), of(POWER_PLACES, SHARED_PLACES)) if is_power else (
+            of(UNIX, SHARED), of(UNIX_TAKES, SHARED_TAKES), of(UNIX_PLACES, SHARED_PLACES))
         for word in writes(args) if writes else ():
             self.write(word)
-        taken = takes(args) if takes else purged(args) if program == "robocopy" else []
+        taken = takes(args) if takes and args else []
         sources, target = places(args) if places else ([], None)
-        if is_power and self.is_fed and program in REMOVERS | set(POWER_PLACES) and is_piped(args):   # Get-ChildItem x | Remove-Item
+        if is_power and self.is_fed and program in {*POWER_TAKES, *POWER_PLACES} and is_piped(args):   # Get-ChildItem x | Remove-Item
             sources = ["\x02_\x03"]
             taken = sources if takes else []
+        if is_power and program in ("%", "foreach-object") and args[:1] and args[0].lower() in ("delete", "moveto"):
+            taken = ["\x02_\x03"]
         for word in taken:
             self.take(word)
         if target:
@@ -897,8 +1055,11 @@ class Walk:
             paths = cmdlet(*PATHS)(args) or ["."]
             only = [value for name, value in named.items() if name in ("filter", "include", "fi", "in")]
             if not only and program not in ("get-item", "gi"):   # what is in a folder, and not the folder
-                paths = [f"{path}/*" if any(map(os.path.isdir, self.places(path))) else path for path in paths]
-            self.listed["_"] = paths, only[0].split(",") if only else []
+                paths = [f"{path}/*" if any(self.near(os.path.isdir, at) for at in self.places(path)) else path for path in paths]
+            self.listed["_"] = [text for path in paths for text in self.held(path)], only[0].split(",") if only else []
+        names = [] if is_power or program != "ls" or not all(re.fullmatch(r"-[1dtrSUX]+", arg) for arg in args if arg.startswith("-")) else loose(args)
+        if names and ("-d" in args or not any(self.near(os.path.isdir, path) for name in names for path in self.places(name))):
+            self.listed["{}"] = [text for name in names for text in self.held(name)], []   # ls *.log | xargs rm
 
     def git(self, folder, sub, args):
         self.repositories.append((folder, f"git {sub}"))
@@ -906,23 +1067,23 @@ class Walk:
         before, self.folder = self.folder, folder
         if is_whole:
             up = folder
-            while not os.path.lexists(os.path.join(up, ".git")) and os.path.dirname(up) != up:
+            while not self.near(os.path.lexists, os.path.join(up, ".git")) and os.path.dirname(up) != up:
                 up = os.path.dirname(up)
-            self.taken.append(up if os.path.dirname(up) != up else folder)
+            self.put_back.append(up if os.path.dirname(up) != up else folder)
         for word in paths:   # of `checkout`, a branch is no file; what is gone already is not removed
-            self.taken += [path for path in self.places(word) if os.path.lexists(path)]
+            self.put_back += [path for path in self.places(word) if self.near(os.path.lexists, path)]
         if sub == "mv" and paths:
             self.place(paths, loose(args)[-1])
         self.folder = before
 
     def found(self, starts, names):
         """What `find` finds under some folders by these names, or the folders themselves if it is not known by which."""
-        if not names:
+        if not names or any(UNKNOWN in start for start in starts):
             return starts
         names = [text for name in names for text in self.expand(name) or ["*"]]
         found = [f"{start}/{name}" for start in starts for name in names]   # there may be none yet
         try:
-            return found + [path for start in starts for at in self.places(start) for path in entries(at, self.until)
+            return found + [path for start in starts for at in self.places(start) if not far(at, self.home) for path in entries(at, self.until)
                             if any(fnmatch.fnmatch(os.path.basename(path).lower(), name.lower()) for name in names)]
         except TooMuch:
             return starts
@@ -937,6 +1098,10 @@ class Walk:
 
     def python(self, args, text, depth):
         code = args[args.index("-c") + 1] if "-c" in args[:-1] else text if "-" in args or not loose(args) else ""
+        texts = [text for _, text in re.findall(r"(['\"])(.*?)\1", code)]
+        if re.search(r"\bprepare\b", code) or "-m" in args and "prepare" in args:
+            texts += [f"{text}/prepare.py" for text in [*texts, "."]]
+        self.is_preparing = self.is_preparing or any(map(self.is_prepare, texts))
         program = Python(VARIABLE.sub(r"$\1", code))
         before = self.folder
         self.folder = self.path(program.folder) if program.folder else before
@@ -956,7 +1121,7 @@ class Walk:
 
     def find(self, args, text, depth):
         starts = list(itertools.takewhile(lambda arg: not re.match(r"[-(!]", arg), args)) or ["."]
-        self.listed["{}"] = starts, sought(args)
+        self.listed["{}"] = [text for start in starts for text in self.held(start)], sought(args)
         if "-delete" in args:
             self.take(FOUND)
         for i, arg in enumerate(args):
@@ -983,9 +1148,9 @@ WRAPPERS = {"npx", "busybox", "doas", "command", "builtin", "exec", "env", "nohu
 OTHERS = WRAPPERS | {"git", "gh", "bash", "sh", "zsh", "cmd", "powershell", "pwsh", "eval", "node", "find"}
 
 
-def changes(command, folder, is_power=False):
+def changes(command, folder, is_power=False, seconds=None):
     """What a command would do, as a Walk: its `paths`, `taken`, `placed` and `unsure`, and its `repositories`, each one a folder
-    and what would change it."""
-    walk = Walk(os.path.normpath(folder), is_power)
+    and what would change it. `seconds`: how long it may look into folders."""
+    walk = Walk(os.path.normpath(folder), is_power, seconds)
     walk.script(command)
     return walk

@@ -80,12 +80,39 @@ def folded(path):
     return path.lower() if sys.platform in ("win32", "darwin") else path
 
 
+def unprefixed(path):
+    """A path of Windows without the \\\\?\\ that may go before it."""
+    return re.sub(r"^[\\/]{2}[?.][\\/](UNC[\\/])?", lambda found: "\\\\" if found[1] else "", path, flags=re.I) if os.name == "nt" else path
+
+
+def far(path, home=""):
+    """Whether a path is on another computer, as its text says, \\\\host\\... or //host/..., and `home` is not there too. Only to ask
+    whether such a path exists is already a call over the network."""
+    return os.name == "nt" and bool(re.match(r"[\\/]{2}[^\\/]", path)) and os.path.splitdrive(path)[0].lower() != os.path.splitdrive(home)[0].lower()
+
+
 def linked(path):
     """Where a link leads, or None if the path is no link. It is read and not followed."""
     try:
-        return os.readlink(path).replace("\\\\?\\UNC\\", "\\\\").replace("\\\\?\\", "")
+        return unprefixed(os.readlink(path))
     except (OSError, ValueError):
         return None
+
+
+@lru_cache(maxsize=None)
+def followed(path, home, left=40):
+    """A whole path once its links are read, one after another. It stops at what is on another computer, and opens nothing there."""
+    parent, name = os.path.split(path)
+    if far(path, home) or not name:
+        return path
+    parent = followed(parent, home, left)
+    if far(parent, home):
+        return parent
+    target = linked(os.path.join(parent, name)) if left else None
+    return os.path.join(parent, name) if target is None else followed(os.path.normpath(os.path.join(parent, target)), home, left - 1)
+
+
+real_folder = lru_cache(maxsize=None)(os.path.realpath)
 
 
 class Project:
@@ -139,29 +166,26 @@ class Project:
             return ""
         return path[len(self.root) + 1:].replace(os.sep, "/") if folded(path).startswith(folded(self.root) + os.sep) else None
 
+    def real(self, path, is_link_kept=False):
+        """A path as the disk has it, its links followed (`is_link_kept`: but for its own), or None if it is on another computer."""
+        parent, name = os.path.split(os.path.abspath(unprefixed(path)))
+        if name and is_link_kept:
+            parent = followed(parent, self.root)
+        else:
+            parent, name = os.path.split(followed(os.path.join(parent, name), self.root))
+        if far(parent, self.root):
+            return None
+        path = os.path.join(real_folder(parent), name)
+        return os.path.realpath(path) if "~" in name and linked(path) is None else path   # a short name of Windows
+
     def inside(self, path):
-        """The same, once its links are followed."""
-        return self.within(os.path.realpath(path))
+        """The path from the root, once its links are followed, or None if it is outside the project."""
+        path = self.real(path)
+        return None if path is None else self.within(path)
 
     def strays(self, path):
-        """Whether a path of the settings leads out of the project, by itself or through a link. Nothing outside is opened to
-        know it: a link to another computer, once followed, is already a call over the network."""
-        if re.match(r"[/\\]|[A-Za-z]:", path):
-            return True
-        path = os.path.normpath(os.path.join(self.root, path))
-        for _ in range(40):   # links that lead to links
-            if self.within(path) is None:
-                return True
-            at, rest = self.root, Path(self.within(path)).parts
-            for i, part in enumerate(rest):
-                at = os.path.join(at, part)
-                target = linked(at)
-                if target is not None:
-                    path = os.path.normpath(os.path.join(os.path.dirname(at), target, *rest[i + 1:]))
-                    break
-            else:
-                return False
-        return True
+        """Whether a path of the settings leads out of the project, by itself or through a link."""
+        return bool(re.match(r"[/\\]|[A-Za-z]:", path)) or self.within(followed(os.path.normpath(os.path.join(self.root, path)), self.root)) is None
 
     def globs(self, role):
         """The patterns that give a role what it may write, and those that take it away."""

@@ -6,9 +6,14 @@ runs, is out of its reach. Files outside the project are left to Claude Code's o
 import itertools
 import os
 import re
+import time
 
 import shell
-from common import NONE, folded, run
+from common import NONE, folded, linked, run
+
+
+LOOKED = 200   # files looked at between one look at the clock and the next
+GIT = re.compile(r"\.git(/|$)", re.I)
 
 
 def denied(reason):
@@ -17,31 +22,44 @@ def denied(reason):
 
 def beyond(project, role, walk):
     """What a command would write, remove or move that the role may not, from the root, and what of it cannot be told."""
-    found, unsure = [], [] if project.may_write_all(role, "") else [*walk.unsure]
+    found, unsure = [], [*walk.unsure]
+    is_committer = role == project.lead or role in project.commits
 
-    def check(relative, *inside):
-        """`inside`: for a folder that goes or comes whole, what is looked at in it, and what each thing there will be called."""
+    def in_time(paths):
+        for i, path in enumerate(dict.fromkeys(paths)):
+            if i and not i % LOOKED and time.monotonic() >= walk.until:
+                unsure.append(f"what comes after the first {i} files")
+                return
+            yield path
+
+    def check(relative, inside=None):
+        """`inside`: for a folder that goes or comes whole, where to look for what it holds."""
         if relative is None:
             return
-        if not project.may_write(role, relative):
+        if not project.may_write(role, relative) or GIT.match(relative):
             found.append(relative)
-        elif inside and os.path.isdir(inside[0]) and not shell.linked(inside[0]) and not project.may_write_all(role, relative):
+        elif inside and walk.near(os.path.isdir, inside) and not linked(inside) and not project.may_write_all(role, relative):
             try:
-                names = (os.path.relpath(path, inside[0]).replace(os.sep, "/") for path in shell.entries(inside[0], walk.until))
+                names = (os.path.relpath(path, inside).replace(os.sep, "/") for path in shell.entries(inside, walk.until))
                 kept = (name for name in names if not project.may_write(role, f"{relative}/{name}".lstrip("/")))
                 found.extend(f"{relative}/{name}".lstrip("/") for name in itertools.islice(kept, 3))
             except shell.TooMuch:
                 unsure.append(relative)
 
-    for path in walk.paths:
+    for path in in_time(walk.paths):
         check(project.inside(path))
-    for path in dict.fromkeys(walk.taken):   # a link goes, and not what it leads to
-        path = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
-        holds_all = folded(project.root + os.sep).startswith(folded(path.rstrip(os.sep) + os.sep))
-        check("" if holds_all else project.within(path), project.root if holds_all else path)
-    for source, target in dict.fromkeys(walk.placed):
+    for paths in (walk.taken, walk.put_back):
+        for path in in_time(paths):
+            path = project.real(path, is_link_kept=True)   # a link goes, and not what it leads to
+            if path is None or is_committer and project.within(path) == ".git/index.lock":   # it stays when git is cut off
+                continue
+            if folded(project.root + os.sep).startswith(folded(path.rstrip(os.sep) + os.sep)):   # the project, or a folder that holds it
+                found += [".git"] if paths is walk.taken and os.path.lexists(os.path.join(project.root, ".git")) else []
+                path = project.root
+            check(project.within(path), path)
+    for source, target in in_time(walk.placed):
         check(project.inside(target), source)
-    return list(dict.fromkeys(found)), list(dict.fromkeys(unsure))
+    return list(dict.fromkeys(found)), [] if project.may_write_all(role, "") else list(dict.fromkeys(unsure))
 
 
 def saves(event, project, notes, role, paths):
@@ -71,11 +89,18 @@ def act(event, project, notes):
 
     outside, unsure = beyond(project, role, walk)
     changed = [what for folder, what in walk.repositories if project.inside(folder) is not None]
-    changed += ["a change in .git" for path in (*walk.paths, *walk.taken) if re.match(r"\.git(/|$)", project.inside(path) or "")]
+    in_git = any(map(GIT.match, outside))
+    changed += ["a change in .git"] if in_git else []
     is_lead = role == project.lead
     if changed and role not in project.commits:
         reason = (f"The role `{role}` only reads the repository; it is changed by: {project.committers} "
                   f"({project.file}). This would run: {changed[0]}. Say in your message what should change.")
+    elif walk.is_preparing and not is_lead:
+        reason = (f"Only `{project.lead}` changes the roles, with the skill `prepare` and once the user has accepted it; this would run its "
+                  f"script. Tell `{project.lead}` what you need.")
+    elif in_git:
+        reason = ("Nothing in .git is written or removed by hand: use git. If a command of git was cut off, .git/index.lock may go, alone and by "
+                  "its name, once no other is running.")
     elif outside:
         named = ", ".join(path or "the project's root" for path in outside[:6])
         reason = (f"The role `{role}` may write only in {', '.join(project.roles[role]['writes'])} ({project.file}), and this writes, "
@@ -83,7 +108,7 @@ def act(event, project, notes):
                       "Give it to a role that may. A role is added or changed with the skill `prepare`, once the user has accepted it."
                       if is_lead else f"Write it where the role may, or tell `{project.lead}` what should change there."))
     elif unsure:
-        named = ", ".join(shell.VARIABLE.sub(r"$\1", word).replace(shell.UNKNOWN, "$(...)") for word in unsure[:3])
+        named = ", ".join(shell.VARIABLE.sub(r"$\1", word).replace("${}", "{}").replace(shell.UNKNOWN, "$(...)") for word in unsure[:3])
         reason = (f"It cannot be told before it runs what this removes or moves ({named}), and the role `{role}` may not do so everywhere. "
                   "Name each file or folder in the command itself, without a variable, a $( ) or a list that comes from another command.")
     else:

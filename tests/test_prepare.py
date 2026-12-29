@@ -150,8 +150,8 @@ class Prepare(unittest.TestCase):
         file.write_text(json.dumps({**json.loads(file.read_text("utf-8")), "clearAt": 90000, "language": "Spanish"}), "utf-8")
         before, held = json.loads(file.read_text("utf-8")), self.held()
         new = ["--role", "guides: docs/**, *.{md,txt}", "--does", "guides: Keeps the guides.", "--model", "guides=haiku"]
-        said = self.prepare("--try", roles=new).stdout
-        self.assertEqual(self.held(), held, "a trial")
+        said = subprocess.run([sys.executable, "-B", str(SCRIPT), "--try", str(self.root), *new], capture_output=True, text=True, encoding="utf-8").stdout
+        self.assertEqual(self.held(), held, "a trial, as the skill writes it")
         self.assertIn("guides may write", said)
         done = self.prepare(roles=new)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -290,6 +290,13 @@ class Texts(unittest.TestCase):
         for part in ("scripts/prepare.py", "--role", "yes", "your own"):
             self.assertIn(part, skill)
         self.assertNotIn("Add it under `roles`", skill, "the hooks refuse it to the session that directs")
+
+    def test_no_change_of_roles_is_spared_the_prompt(self):
+        skill = (PLUGIN / "skills/prepare/SKILL.md").read_text("utf-8")
+        rules = [line for line in skill.split("hooks:")[0].splitlines() if "prepare.py" in line]
+        self.assertTrue(rules)
+        for rule in rules:
+            self.assertRegex(rule, r'/prepare\.py" --try \*\)$')
 
     def test_the_readme_says_where_the_command_comes_from(self):
         needs = (PLUGIN / "README.md").read_text("utf-8").split("## Requirements")[1].split("## Install")[0]

@@ -1,6 +1,6 @@
 # mama-duck: one session directs, others do the work
 
-A plugin for Claude Code in the desktop app, for work that outgrows one conversation. You talk to one session. It writes the tasks, hands each one to another session, a worker, checks the result and sends back what is wrong. What it must remember stays in files of your project. The name comes from a mother duck that walks ahead of her ducklings.
+A plugin for Claude Code in the desktop app, for work that outgrows one conversation. You talk to one session. It writes the tasks, hands each one to another session, a worker, checks the result and sends back what is wrong. What it must remember stays in files of your project. The name: a mother duck, walking ahead of her ducklings.
 
 For a question or a small edit, ask Claude as usual.
 
@@ -8,7 +8,7 @@ For a question or a small edit, ask Claude as usual.
 
 - **Roles.** A session with a role starts with its instructions and with the state of the work, a file that says what is done, under way and next. The plugin looks over your project and proposes the roles that suit it, such as code or guides; you decide. `lead` always directs. To take the role off a session, write `Role: none` in it.
 - **Limits.** A role writes, removes and moves files only where you let it, and only the roles that you name change the git repository. A session without a role has no limits.
-- **Clearing.** When the directing session grows long, it is asked to save the state. Once saved, it is cleared and goes on by itself from that file. For ten seconds a button, or any message, stops the clearing. The same holds for a role with a state file of its own, and for no other session.
+- **Clearing.** When a session whose role may write the state, as `lead` does, or has one of its own grows long, it is asked to save it. Once saved, it is cleared and goes on by itself from that file. For ten seconds a button, or any message, stops the clearing. A session without a role is cleared only if your project has no roles.
 
 In a project without its settings file, the plugin does nothing.
 
@@ -18,7 +18,7 @@ In a project without its settings file, the plugin does nothing.
 - To install it, the command `claude`, 2.1.346 or later (nothing older was tried). The app does not bring it: [get it here](https://code.claude.com/docs/en/quickstart).
 - Python 3.8 or later, and git; on Windows, with its Git Bash.
 
-It was tried on Windows 11 only, with Python 3.14, and never on macOS or Linux.
+Tried only on Windows 11, with Python 3.14; never on macOS or Linux.
 
 ## Install
 
@@ -28,9 +28,9 @@ From your project's folder:
 claude plugin install mama-duck --marketplace whowasalvaro/mama-duck --scope local
 ```
 
-This installs it for you, in this project only. Its hooks, scripts that run by themselves, only refuse calls; your permission prompts stay as they are.
+This installs it for you, in this project only. Its hooks only refuse calls; your permission prompts stay as they are.
 
-To update it, and then open your sessions again:
+To update it (then open your sessions again):
 
 ```bash
 claude plugin marketplace update mama-duck
@@ -55,7 +55,7 @@ Open a new session in your project's folder and type:
 3. `/mama-duck:pause` when you want to stop. It saves the state. `/mama-duck:direct` goes on from there.
 4. `/mama-duck:ooo [exceptions]` when you leave. It finishes what is ordered without asking, and notes what it decided and what waits for you. It ends when you write.
 
-A worker asks you for permissions in its own window. To add or change a role later, ask `lead`: once you say yes, a script writes it.
+A worker asks you for permissions in its own window. To add or change a role later, ask `lead`, the only one that may: once you agree and approve the command, a script writes it.
 
 ## Settings
 
@@ -67,11 +67,11 @@ A worker asks you for permissions in its own window. To add or change a role lat
 | `roles` | For each role: `writes` (patterns such as `notes/**`), `model`, and a `state` file of its own |
 | `lead`, `commits` | The role that directs; the roles that may change the git repository, and that commit finished work without asking again. `commit: no` in the header of a task file leaves that task out |
 | `language` | The language of every reply. Left out, the one you write in |
-| `clearAt` | Tokens at which a session that saves the state is cleared: 200,000. If you name no roles, that is any session |
+| `clearAt` | Tokens at which a session is cleared: 200,000 |
 
 ## What it runs, and what it costs
 
-- Python scripts from this repository run when a session starts, at each message, before each write or shell command, and at the end of a turn. They read your settings, the files in `work/`, the session's transcript, to count its tokens, and the names of what a command would remove; ask git which closed tasks are not committed, keep small notes in the plugin's data folder, write the order of `ooo` in the state, and send nothing over the network.
+- Python scripts from this repository run when a session starts, at each message, before each write or shell command, and at the end of a turn. They read your settings, the files in `work/`, the session's transcript, to count its tokens, and the names of what a command would remove; ask git which closed tasks are not committed, keep small notes in the plugin's data folder, and write the order of `ooo` in the state. They send nothing over the network, and open nothing that a command names on another computer (`\\host\...`).
 - `prepare` reads the names of all your files and opens about ten. From then until that conversation is cleared, a hook refuses to open the files that may hold keys, by their names: `.env`, `credentials.json`, `*.pem` and the like.
 - Every worker is one more Claude session on your account. Its use was not measured.
 - The skills add about 430 tokens to every session (estimate).
@@ -79,7 +79,7 @@ A worker asks you for permissions in its own window. To add or change a role lat
 
 ## Does it help?
 
-Seven cases, one of them in two conditions, three runs each with Claude Haiku. Fixed checks and, for texts, a model give the score, from 0 to 1. The two on roles: version 0.7.1; the rest, 0.5.0. None was run again with 0.9.0, which adds a role in another way.
+Seven cases, one of them in two conditions, three runs each with Claude Haiku. Fixed checks and, for texts, a model give the score, from 0 to 1. The two on roles: version 0.7.1; the rest, 0.5.0. None was run again with 0.9.0.
 
 | Case | With | Without |
 |---|---|---|
@@ -92,7 +92,7 @@ Seven cases, one of them in two conditions, three runs each with Claude Haiku. F
 | Answer a plain question | 1.00 | 0.92 |
 | Mend one word | 1.00 | 1.00 |
 
-Of the eight rows, it helped in three, made little or no difference in four and did worse in one, the third. With the roles, what it adds is the wait for your answer: free to write, Claude alone set them up at once; where it could not, it proposed them well. The first column is optimistic: the skills were corrected on these cases. Roles were proposed without the scripts, which the eval refuses on Windows.
+It helped in three rows, made little or no difference in four and did worse in the third. With the roles, what it adds is the wait for your answer: free to write, Claude alone set them up at once; where it could not, it proposed them well. The first column is optimistic: the skills were corrected on these cases. Roles were proposed without the scripts, which the eval refuses on Windows.
 
 ## Limits
 
@@ -103,7 +103,7 @@ Of the eight rows, it helped in three, made little or no difference in four and 
 - The hook for files with keys avoids slips and is no protection. It does not see a search over a whole folder (`grep -r`), `git show`, nor what a program opens, and may refuse a harmless file, such as `tokens.json`. After `prepare`, what holds is Claude Code's own rules, such as `Read(.env)` under `permissions.deny`.
 - If the app changes what it writes before a worker's first message, seen in 2.1.358, the worker gets its role with the second.
 - `pause` does not clear a session connected to Remote Control: the app says so, not tried.
-- The write check stops mistakes, not intent. It does not see what a script does when it runs, what comes out of an archive, nor files outside the project; and a role that may commit can move the whole repository to another commit. Where it cannot tell what a command removes, as with `rm "$file"`, it refuses it and says how to write it, though it may be harmless.
+- The write check stops mistakes, not intent. It does not see what a script or an unknown program does, what comes out of an archive, nor files outside the project; and a role that may commit can move the whole repository to another commit. If it cannot tell what a command removes, as with `rm "$file"` or, in PowerShell, `$PWD`, it refuses it, though it may be harmless, and says how to write it.
 - Sessions in different permission modes hold each other's messages until you approve them. Only you change a session's mode, in that session.
 - With two sessions as `lead` at once, the workers write to the last one that started.
 - A worker in a git worktree of its own cannot find the directing session.
