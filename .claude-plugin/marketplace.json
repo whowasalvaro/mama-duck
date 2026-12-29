@@ -1,12 +1,12 @@
 {
-  "name": "plugin-draft",
-  "description": "One plugin: a session directs the work and others do it.",
+  "name": "mama-duck",
+  "description": "For the Claude desktop app: one session directs the work and others do it, each with its role and the state of the work, writing only what its role may, and cleared once its state is saved.",
   "owner": {
     "name": "[PLACEHOLDER]"
   },
   "plugins": [
     {
-      "name": "plugin-draft",
+      "name": "mama-duck",
       "source": "./"
     }
   ]

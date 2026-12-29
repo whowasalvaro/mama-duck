@@ -1,6 +1,6 @@
-# One session directs, others do the work
+# mama-duck: one session directs, others do the work
 
-A plugin for Claude Code in the desktop app, for now only there, for work that outgrows one conversation. You talk to one session. It writes the tasks, hands each one to another session, a worker, checks the result and sends back what is wrong. What it must remember stays in files of your project.
+A plugin for Claude Code in the desktop app, for now only there, for work that outgrows one conversation. You talk to one session. It writes the tasks, hands each one to another session, a worker, checks the result and sends back what is wrong. What it must remember stays in files of your project. The name comes from a mother duck that walks in front, her ducklings in a row behind.
 
 For a question or a small edit, ask Claude as usual.
 
@@ -21,9 +21,9 @@ The Claude desktop app, with Claude Code 2.1.287 or later; Python 3.8 or later; 
 From your project's folder:
 
 ```bash
-git clone [PLACEHOLDER] ../plugin-draft
-claude plugin marketplace add ../plugin-draft --scope local
-claude plugin install plugin-draft@plugin-draft --scope local
+git clone [PLACEHOLDER] ../mama-duck
+claude plugin marketplace add ../mama-duck --scope local
+claude plugin install mama-duck@mama-duck --scope local
 ```
 
 This installs it for you, in this project only. Claude Code warns that the plugin's hooks, the scripts that run by themselves, may approve or rewrite your calls, because it cannot check them. They only refuse calls; your permission prompts stay as they are.
@@ -31,26 +31,26 @@ This installs it for you, in this project only. Claude Code warns that the plugi
 To remove it:
 
 ```bash
-claude plugin uninstall plugin-draft@plugin-draft --scope local
-claude plugin marketplace remove plugin-draft
+claude plugin uninstall mama-duck@mama-duck --scope local
+claude plugin marketplace remove mama-duck
 ```
 
-For one session, without installing: `claude --plugin-dir ../plugin-draft`.
+For one session, without installing: `claude --plugin-dir ../mama-duck`.
 
 ## First use
 
-Start `claude` in your project and type:
+In the desktop app, open a new session in your project's folder and type:
 
-1. `/plugin-draft:prepare`. It proposes the roles, or first asks what the project is for. Accept, drop, add or rename them in one answer. `lead` will commit each finished task without asking you again, unless you say no. Then, once you approve its script, it adds the settings file and a folder, `work/`, for state, decisions, rules, roles and tasks. Your files stay as they are.
-2. `/plugin-draft:direct <what you want done>`. This session now directs: it tells you its plan and starts without waiting.
-3. `/plugin-draft:pause` when you want to stop. It saves the state. Another day, `/plugin-draft:direct` goes on from there.
-4. `/plugin-draft:ooo [exceptions]` when you leave. It finishes what is ordered without asking, and notes what it decided and what waits for you. It ends when you write.
+1. `/mama-duck:prepare`. It proposes the roles, or first asks what the project is for. Accept, drop, add or rename them in one answer. `lead` will commit each finished task without asking you again, unless you say no. Then, once you approve its script, it adds the settings file and a folder, `work/`, for state, decisions, rules, roles and tasks. Your files stay as they are.
+2. `/mama-duck:direct <what you want done>`. This session now directs: it tells you its plan and starts without waiting.
+3. `/mama-duck:pause` when you want to stop. It saves the state. Another day, `/mama-duck:direct` goes on from there.
+4. `/mama-duck:ooo [exceptions]` when you leave. It finishes what is ordered without asking, and notes what it decided and what waits for you. It ends when you write.
 
 In the desktop app a worker asks you for permissions in its own window. In the terminal it runs in the background: it edits the project's files without asking, and runs only the commands that the directing session allows it.
 
 ## Settings
 
-`.claude/plugin-draft.json`, in your project. `settings.schema.json` describes every key.
+`.claude/mama-duck.json`, in your project. `settings.schema.json` describes every key.
 
 | Key | What it sets |
 |---|---|
@@ -87,7 +87,7 @@ It helped in three and made little or no difference in four. With the roles, wha
 
 ## Limits
 
-- **Tried** on Windows 11, with Claude Haiku, in the desktop app's window, versions 0.7.2 to 0.7.5.
+- **Tried** on Windows 11, with Claude Haiku, in the desktop app's window, versions 0.7.2 to 0.7.5. 0.8.0 changes the name and the texts that carry it, nothing else.
 - **Seen in that window.** A session cleared itself and went on, also with its work half done, and a button stopped it. A worker had its role from its first message, and `lead` kept its own after `pause`. A write outside the role and a worker's commit were refused. Messages sent to a session that was busy or being cleared arrived. `ooo` went through three tasks, one after another, and its order ended when the user wrote. In 0.7.3 one of two closed tasks stayed uncommitted; in 0.7.4 the only one closed was committed.
 - **Not tried:** macOS; Linux; a usage limit; in the app's window, a file with keys for the hook to refuse.
 - **The terminal is not supported yet.** Tried there only through `claude -p`, never by hand: a project prepared, a worker opened and corrected, its task closed and committed, a pause, a session that cleared itself and went on, an order of `ooo`, and a file with keys refused.
@@ -97,6 +97,7 @@ It helped in three and made little or no difference in four. With the roles, wha
 - `pause` does not clear a session connected to Remote Control: the app says so, not tried. The clearing by itself was seen to work there.
 - The write check stops mistakes, not intent: it does not see what a script does when it runs, nor files outside the project.
 - Sessions in different permission modes hold each other's messages until you approve them. Only you change a session's mode, in that session.
+- A project prepared under the provisional name has to rename its settings file, from `.claude/plugin-draft.json` to `.claude/mama-duck.json`.
 - A worker in a git worktree of its own cannot find the directing session.
 - In the terminal, closing the directing session ends its workers.
 - `ooo` needs the computer awake and the session open, and a permission prompt still waits for you. After a usage limit the terminal goes on by itself, three times at most; the app, if «Auto-continue when limits reset» is ticked. Not tried.
