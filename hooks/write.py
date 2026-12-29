@@ -39,7 +39,7 @@ def act(event, project, notes):
                       f"writes in: {named}. Write it where the role may, or tell `{project.lead}` what should change there.")
     changed = [what for folder, what in repositories if project.inside(folder) is not None]
     if changed and role not in project.commits:
-        return denied(f"The role `{role}` only reads the repository; it is changed by: {', '.join(project.commits)} "
+        return denied(f"The role `{role}` only reads the repository; it is changed by: {project.committers} "
                       f"({project.file}). This would run: {changed[0]}. Say in your message what should change.")
     return None
 

@@ -73,6 +73,7 @@ class Project:
         self.roles = self.settings.get("roles", {})
         self.lead = self.settings.get("lead")
         self.commits = self.settings.get("commits", [self.lead])
+        self.committers = ", ".join(filter(None, self.commits)) or "the user"
         self.clear_at = self.settings.get("clearAt", CLEAR_AT)
         self.warn_at = self.settings.get("warnAt", self.clear_at * 3 // 4)
         for key, names in (("lead", [self.lead] if self.roles else []), ("commits", self.commits if self.roles else [])):
@@ -127,8 +128,7 @@ class Notes:
     def __init__(self, project, session):
         data = Path(os.environ["CLAUDE_PLUGIN_DATA"])
         self.python = data / "python"   # read by run.sh
-        self.sessions = data / "sessions"
-        self.folder = self.sessions / re.sub(r"[^\w-]", "", session)
+        self.folder = data / "sessions" / re.sub(r"[^\w-]", "", session)
         self.lead = data / "leads" / f"{hashlib.sha256(folded(project).encode()).hexdigest()[:16]}.json"
 
     def read(self, name):

@@ -26,7 +26,7 @@
     },
     "language": {
       "type": "string", "minLength": 1,
-      "description": "The language of the replies to the user, such as Spanish."
+      "description": "The language of every reply to the user, such as Spanish. Left out, the one they write in."
     },
     "folders": {
       "type": "object",
@@ -48,7 +48,7 @@
     },
     "commits": {
       "type": "array", "items": { "type": "string", "minLength": 1 },
-      "description": "The roles that may change the git repository. Only the lead if left out."
+      "description": "The roles that may change the git repository, and that the user lets commit without asking again. Empty, none. Left out, only the lead, which asks first."
     },
     "roles": {
       "type": "object",

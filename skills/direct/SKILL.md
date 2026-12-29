@@ -59,7 +59,7 @@ After `## Correction 2` stop. The task was probably wrong: tell the user what ho
 1. Set `status: done` in the task file, and see that it has the session: a correction may still come.
 2. Write in the decisions log what the user decided, if anything.
 3. Rewrite the state: what is done and how to check it, what comes next.
-4. In a git repository, commit the result, the task and the state, naming each file; what you cannot explain, ask about and leave out.
+4. In a git repository, if this session may, commit the result, the task and the state, naming each file; ask about what you cannot explain.
 5. Tell the user, who has not read the task files, what there is now, where, how you checked it and what is left.
 
 ## The state

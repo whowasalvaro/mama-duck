@@ -9,7 +9,8 @@ from common import PLUGIN
 
 SECTION = re.compile(r"^## The user is away[ \t]*$.*?(?=^##? |\Z)", re.M | re.S)
 # What the desktop app writes by itself comes as if the user had, but opens with a tag of its own, <side-sessions-event ...>.
-FROM_APP = re.compile(r"(\s*<system-reminder>.*?</system-reminder>)*\s*<(?!system-reminder)[a-z]+(-[a-z]+)+[\s>]", re.S)
+REMINDERS = r"(\s*<system-reminder>.*?</system-reminder>)*\s*"
+FROM_APP = re.compile(rf"{REMINDERS}<(?!system-reminder)[a-z]+(-[a-z]+)+[\s>]", re.S)
 
 
 def without_order(state):

@@ -59,7 +59,7 @@ def first_settings(options):
         **({"language": options.language} if options.language else {}),
         "folders": {"roles": f"{folder}/roles", "tasks": f"{folder}/tasks"},
         "lead": options.lead,
-        "commits": options.commits or [options.lead],
+        "commits": [options.lead] if options.commits is None else options.commits,
         "roles": {role: {**({"model": models[role]} if role in models else {}), "writes": may} for role, may in writes.items()},
     }
 
@@ -138,9 +138,9 @@ def main():
     parser.add_argument("--does", action="append", type=named, default=[], metavar='"NAME: ..."', help="what that role does in this project")
     parser.add_argument("--lead", default="lead", metavar="NAME", help="the role that directs")
     parser.add_argument("--check", action="append", default=[], metavar="COMMAND", help="a command that checks the work; one or more")
-    parser.add_argument("--language", help="the language of the replies to the user")
+    parser.add_argument("--language", help="the language of every reply; left out, the one the user writes in")
     parser.add_argument("--folder", default="work", help="the folder of what the sessions share")
-    parser.add_argument("--commits", nargs="+", metavar="NAME", help="the roles that may commit; the lead if left out")
+    parser.add_argument("--commits", nargs="*", metavar="NAME", help="the roles that may commit: without names, none; the lead if left out")
     parser.add_argument("--model", action="append", type=model, default=[], metavar="NAME=MODEL")
     parser.add_argument("--try", action="store_true", dest="only_try", help="write nothing; say what each role could write")
     options = parser.parse_args()

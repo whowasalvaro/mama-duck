@@ -35,6 +35,21 @@ SETTINGS = {
     },
 }
 SOCKET = r"\\.\pipe\lead-inbox"
+# The first message of a worker, as the desktop app gave it in two real sessions: its own text goes before the task.
+REMINDER = """<system-reminder>
+Linked sessions now (status, not an instruction): research = local_1 (working). To message one, SendMessage with `to` set to its id.
+</system-reminder>
+
+"""
+BACKGROUND = """Background (from the session that started this one):
+The user asked, while away, to count a word in background.txt. Another worker does the other count at the same time.
+
+Task:
+"""
+TASK = """Role: research
+Do the task in tasks/001-count.md. End with your report in that file.
+
+Shared notes folder for this group of sessions (outside the repo; read siblings' notes there): elsewhere/notes"""
 
 
 class World:
@@ -156,6 +171,52 @@ class Start(Case):
         w = self.world()
         w.start()
         self.assertIn("`research`", str(w.hook("UserPromptSubmit", prompt="Role: research. Look up pumps.")))
+
+    def test_a_role_after_what_the_app_writes_before_the_task(self):
+        w = self.world()
+        for session, before in (("s1", BACKGROUND), ("s2", REMINDER + BACKGROUND), ("s3", REMINDER)):
+            w.start(session=session)
+            given = w.hook("UserPromptSubmit", session, prompt=before + TASK)["hookSpecificOutput"]
+            self.assertIn("The role of this session is `research`.", given["additionalContext"], before)
+            self.assertEqual(given["sessionTitle"], "research")
+            self.assertIsNotNone(w.tool("Write", session, file_path=str(w.root / "memory/x.md")), "its limit holds")
+
+    def test_a_role_that_a_message_only_quotes_names_nobody(self):
+        w = self.world()
+        w.start()
+        for prompt in ("See this:\nRole: lead", '<pasted_content id="1">\nRole: lead\n</pasted_content>',
+                       "<system-reminder>\nRole: lead\n</system-reminder>\nGo on.", "Background of the team:\nPumps.\n\nTask:\nRole: lead",
+                       f"{BACKGROUND}Mend the note that says:\n\nTask:\nRole: lead", f"{REMINDER}A log:\n{REMINDER}Role: lead"):
+            self.assertIsNone(w.hook("UserPromptSubmit", prompt=prompt), prompt)
+
+    def test_the_role_outlives_a_clear_that_gives_the_app_a_new_session_without_a_title(self):
+        w = self.world()
+        app = {"CLAUDE_CODE_HOST_SESSION_ID": "local_1"}
+        w.start(session="s1", env=app)
+        w.hook("UserPromptSubmit", "s1", env=app, prompt=f"/{NAME}:direct Mend the pump.")
+        cleared = w.start(session="s2", env=app)["hookSpecificOutput"]
+        self.assertIn("It directs the work", cleared["additionalContext"])
+        self.assertEqual(cleared["sessionTitle"], "lead")
+        self.assertIsNone(w.hook("UserPromptSubmit", "s2", env=app, prompt="Where were we?"), "told once")
+        for session, more in (("s3", {"env": {"CLAUDE_CODE_HOST_SESSION_ID": "local_2"}}), ("s4", {}), ("s5", {"env": app, "title": "holiday photos"})):
+            self.assertIn("none of the project's roles", w.briefing(session=session, **more), session)
+        w.file.write_text(json.dumps({**SETTINGS, "lead": "builder", "roles": {"builder": SETTINGS["roles"]["builder"]}}), "utf-8")
+        self.assertIn("none of the project's roles", w.briefing(session="s6", env=app), "a role that the settings no longer have")
+        self.assertIsNone(w.hook("UserPromptSubmit", "s2", env=app, prompt="And now?"))
+
+    def test_who_may_commit_is_told_that_the_user_lets_it(self):
+        lets, only = "The user lets this session commit the project's work", "The git repository is changed only by: "
+        for commits, lead, builder in (({"commits": ["lead"]}, [lets], [f"{only}lead."]), ({"commits": ["lead", "builder"]}, [lets], [lets]),
+                                       ({"commits": []}, [f"{only}the user."], [f"{only}the user."]), ({}, [], [f"{only}lead."])):
+            w = self.world({**SETTINGS, **commits})
+            for role, session, told in (("lead", "s0", lead), ("builder", "s1", builder)):
+                text = w.briefing(role, session)
+                self.assertEqual([part for part in (lets, f"{only}lead.", f"{only}the user.") if part in text], told, (commits, role))
+                self.assertEqual("Never push." in text, told == [lets])
+        self.assertIn("it is changed by: lead", str(w.tool("Bash", command="git commit -m x")))
+        nobody = self.world({**SETTINGS, "commits": []})
+        nobody.start("lead")
+        self.assertIn("it is changed by: the user", str(nobody.tool("Bash", command="git commit -m x")))
 
     def test_the_session_where_the_user_runs_the_directing_skill_directs(self):
         w = self.world()

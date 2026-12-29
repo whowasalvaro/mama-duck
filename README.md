@@ -41,7 +41,7 @@ For one session, without installing: `claude --plugin-dir ../plugin-draft`.
 
 Start `claude` in your project and type:
 
-1. `/plugin-draft:prepare`. It proposes the roles, or first asks what the project is for. Accept, drop, add or rename them in one answer. Then, once you approve its script, it adds the settings file and a folder, `work/`, for state, decisions, rules, roles and tasks. Your files stay as they are.
+1. `/plugin-draft:prepare`. It proposes the roles, or first asks what the project is for. Accept, drop, add or rename them in one answer. `lead` will commit each finished task without asking you again, unless you say no. Then, once you approve its script, it adds the settings file and a folder, `work/`, for state, decisions, rules, roles and tasks. Your files stay as they are.
 2. `/plugin-draft:direct <what you want done>`. This session now directs: it tells you its plan and starts without waiting.
 3. `/plugin-draft:pause` when you want to stop. It saves the state. Another day, `/plugin-draft:direct` goes on from there.
 4. `/plugin-draft:ooo [exceptions]` when you leave. It finishes what is ordered without asking, and notes what it decided and what waits for you. It ends when you write.
@@ -56,7 +56,8 @@ In the desktop app a worker asks you for permissions in its own window. In the t
 |---|---|
 | `state` | The file with the state. The only required key |
 | `roles` | For each role: `writes` (patterns such as `notes/**`), `model`, and a `state` file of its own |
-| `lead`, `commits` | The role that directs; the roles that may change the git repository |
+| `lead`, `commits` | The role that directs; the roles that may change the git repository, and that commit finished work without asking again |
+| `language` | The language of every reply. Left out, the one you write in |
 | `clearAt` | Tokens at which a session is cleared: 200,000 |
 
 ## What it runs, and what it costs
@@ -86,7 +87,10 @@ It helped in three and made little or no difference in four. With the roles, wha
 
 ## Limits
 
-- **Tried** on Windows 11, in the terminal and with the desktop app's program, run without its window. **Not tried:** that window, macOS, Linux.
+- **Tried** on Windows 11, in the terminal and with the desktop app's program, run without its window. In that window, version 0.7.2: a session cleared itself and went on, a button stopped it, a write outside the role was refused, and the four skills were used. **Not tried:** macOS, Linux.
+- The window showed four faults, mended in 0.7.3 and not tried there again: a worker without its role at its first message, `lead` without its own after `pause`, nothing committed, and replies in English to somebody who writes in Spanish.
+- In the desktop app a worker takes its role from its first message, after the words that the app puts there (seen in 2.1.358). If the app changes them, the role comes with the second message.
+- `pause` does not clear a session connected to Remote Control: the app says so, not tried. The clearing by itself was seen to work there.
 - The write check stops mistakes, not intent: it does not see what a script does when it runs, nor files outside the project.
 - Sessions in different permission modes hold each other's messages until you approve them. Only you change a session's mode, in that session.
 - A worker in a git worktree of its own cannot find the directing session.

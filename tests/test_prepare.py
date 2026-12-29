@@ -3,6 +3,7 @@ python tests/test_prepare.py
 """
 import json
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -114,6 +115,17 @@ class Prepare(unittest.TestCase):
         self.assertEqual({file for file in self.held() if "roles/" in file}, {f"work/roles/{role}.md" for role in ("boss", "guides", "ledger")})
         guides = (self.root / "work/roles/guides.md").read_text("utf-8")
         self.assertTrue(guides.startswith("# Guides\n\nKeeps the guides in step with src/. Check: mkdocs build.\n"), guides)
+
+    def test_the_command_of_the_skill_leaves_the_language_to_the_user(self):
+        command = next(line for line in (SCRIPT.parents[1] / "SKILL.md").read_text("utf-8").splitlines() if "--goal" in line)
+        given = shlex.split(command.replace("<name>: <pattern>, <pattern>", "build: **").replace("<name>: <its", "build: <its"))[3:]
+        done = self.prepare(roles=given)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("language", Project(self.root).settings)
+
+    def test_nobody_commits_if_the_user_wants_it_so(self):
+        done = self.prepare("--commits")
+        self.assertEqual((done.returncode, Project(self.root).commits), (0, []), done.stderr)
 
     def test_writes_nothing_without_the_users_roles_or_with_a_faulty_set(self):
         for why, roles in (
