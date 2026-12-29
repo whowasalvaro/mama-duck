@@ -1,6 +1,6 @@
 {
   "name": "plugin-draft",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "One session directs the work and others do it: each gets its role and the state of the work, writes only what its role may, and is cleared once its state is saved.",
   "author": {
     "name": "[PLACEHOLDER]"

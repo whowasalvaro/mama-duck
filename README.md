@@ -75,19 +75,20 @@ Seven cases, three runs each with Claude Haiku, with the plugin and without it. 
 |---|---|---|
 | Save the state before leaving | 0.96 | 0.00 |
 | Propose the roles and let the user choose | 0.85 | 0.33 |
+| The same, where nothing may be written | 0.85 | 0.96 |
 | Add a role to a prepared project | 0.86 | 0.62 |
 | Catch a false report | 1.00 | 1.00 |
 | Write a task for somebody who was not there | 1.00 | 0.93 |
 | Answer a plain question | 1.00 | 0.92 |
 | Mend one word | 1.00 | 1.00 |
 
-It helped in three and made little or no difference in four. The first column is optimistic: the skills were corrected on these cases. Roles were proposed without the scripts, which the eval refuses on Windows.
+It helped in three and made little or no difference in four. With the roles, what it adds is the wait for your answer: free to write, Claude alone set them up at once, three times out of three; where it could not, it proposed them well without the plugin. The first column is optimistic: the skills were corrected on these cases. Roles were proposed without the scripts, which the eval refuses on Windows.
 
 ## Limits
 
 - **Tried** on Windows 11, in the terminal and with the desktop app's program, run without its window. **Not tried:** that window, macOS, Linux.
 - The write check stops mistakes, not intent: it does not see what a script does when it runs, nor files outside the project.
-- Sessions in different permission modes hold each other's messages until you approve them.
+- Sessions in different permission modes hold each other's messages until you approve them. Only you change a session's mode, in that session.
 - A worker in a git worktree of its own cannot find the directing session.
 - In the terminal, closing the directing session ends its workers.
 - `ooo` needs the computer awake and the session open, and a permission prompt still waits for you. After a usage limit the terminal goes on by itself, three times at most; the app, if «Auto-continue when limits reset» is ticked. Not tried.
