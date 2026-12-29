@@ -1,6 +1,6 @@
 # One session directs, others do the work
 
-A plugin for Claude Code, for work that outgrows one conversation. You talk to one session. It writes the tasks, hands each one to another session, a worker, checks the result and sends back what is wrong. What it must remember stays in files of your project.
+A plugin for Claude Code in the desktop app, for now only there, for work that outgrows one conversation. You talk to one session. It writes the tasks, hands each one to another session, a worker, checks the result and sends back what is wrong. What it must remember stays in files of your project.
 
 For a question or a small edit, ask Claude as usual.
 
@@ -14,7 +14,7 @@ In a project without its settings file, the plugin does nothing.
 
 ## Requirements
 
-Claude Code 2.1.287 or later, in the terminal or the desktop app; Python 3.8 or later; on Windows, Git Bash.
+The Claude desktop app, with Claude Code 2.1.287 or later; Python 3.8 or later; on Windows, Git Bash. The terminal is not supported yet.
 
 ## Install
 
@@ -87,10 +87,11 @@ It helped in three and made little or no difference in four. With the roles, wha
 
 ## Limits
 
-- **Tried** on Windows 11, in the terminal and with the desktop app's program, run without its window. In that window, version 0.7.2: a session cleared itself and went on, a button stopped it, a write outside the role was refused, and the four skills were used. **Not tried:** macOS, Linux.
-- In the same window, version 0.7.3: a worker had its role from its first message, `lead` kept its own after `pause`, and the replies were in the user's language. One of two closed tasks stayed uncommitted.
-- In the same window, version 0.7.4: `lead` committed a closed task by itself, before the hook had to ask; a worker's commit was refused; `lead` cleared itself while a worker was busy, got its message and wrote the next task. The hook for files with keys had nothing to refuse there.
-- **Remote Control.** With it on, the app opens a session only in a turn that began with your message (seen in 2.1.358), so in 0.7.4 `ooo` stopped after its first task. Since 0.7.5 it opens one worker for each role in that turn, and gives the later tasks to workers already open; with none of the role, the task waits and the state says so. A second task costs more there than in an empty session. With Remote Control off it does the same, since the app tells its sessions that a turn begun by another session may open none. Neither was tried in the window.
+- **Tried** on Windows 11, with Claude Haiku, in the desktop app's window, versions 0.7.2 to 0.7.5.
+- **Seen in that window.** A session cleared itself and went on, also with its work half done, and a button stopped it. A worker had its role from its first message, and `lead` kept its own after `pause`. A write outside the role and a worker's commit were refused. Messages sent to a session that was busy or being cleared arrived. `ooo` went through three tasks, one after another, and its order ended when the user wrote. In 0.7.3 one of two closed tasks stayed uncommitted; in 0.7.4 the only one closed was committed.
+- **Not tried:** macOS; Linux; a usage limit; in the app's window, a file with keys for the hook to refuse.
+- **The terminal is not supported yet.** Tried there only through `claude -p`, never by hand: a project prepared, a worker opened and corrected, its task closed and committed, a pause, a session that cleared itself and went on, an order of `ooo`, and a file with keys refused.
+- **Remote Control.** With it on, the app opens a session only in a turn that began with your message (seen in 2.1.358). So `ooo` opens one worker for each role in that turn, and gives the later tasks to workers already open; with none of the role, the task waits and the state says so. A second task costs more there than in an empty session. With Remote Control off it does the same, since the app tells its sessions that a turn begun by another session may open none. Seen with it on and one role; not with several roles, with a task that waits, nor with it off.
 - The hook for files with keys avoids slips and is no protection. It does not see a search over a whole folder (`grep -r`), `git show`, nor what a program opens. It may refuse a harmless file, such as `tokens.json` or a public certificate; `.env.example` and `.pub` pass. After `prepare`, what holds is Claude Code's own rules, such as `Read(.env)` under `permissions.deny`.
 - In the desktop app a worker takes its role from its first message, after the words that the app puts there (seen in 2.1.358). If the app changes them, the role comes with the second message.
 - `pause` does not clear a session connected to Remote Control: the app says so, not tried. The clearing by itself was seen to work there.
