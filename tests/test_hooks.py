@@ -5,6 +5,7 @@ a session would get back. Everything happens in a temporary folder.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,7 @@ from pathlib import Path
 PLUGIN = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(PLUGIN / "hooks"))
+import closed  # noqa: E402
 import common  # noqa: E402
 import write  # noqa: E402
 
@@ -75,13 +77,16 @@ class World:
     def hook(self, event, session="s1", env=None, **fields):
         """What the hooks of an event print, read as Claude Code reads it, or None."""
         entries = json.loads((PLUGIN / "hooks/hooks.json").read_text("utf-8"))["hooks"][event]
-        command = entries[0]["hooks"][0]["command"].replace("${CLAUDE_PLUGIN_ROOT}", PLUGIN.as_posix())
+        return self.command(entries[0]["hooks"][0]["command"], event, session, env, **fields)
+
+    def command(self, command, event, session="s1", env=None, **fields):
+        command = command.replace("${CLAUDE_PLUGIN_ROOT}", PLUGIN.as_posix())
         given = {"session_id": session, "transcript_path": str(self.transcript), "cwd": str(self.root),
                  "hook_event_name": event, "prompt_id": "p1", **fields}
         full = {key: value for key, value in os.environ.items() if not key.startswith(("CLAUDE", "PYTHON"))}
         full.update(CLAUDE_PLUGIN_ROOT=PLUGIN.as_posix(), CLAUDE_PLUGIN_DATA=str(self.base / "data"),
-                    CLAUDE_PROJECT_DIR=self.root.as_posix(), CLAUDE_CODE_MESSAGING_SOCKET=SOCKET if session == "s0" else "own",
-                    **(env or {}))
+                    CLAUDE_PROJECT_DIR=self.root.as_posix(), CLAUDE_CODE_MESSAGING_SOCKET=SOCKET if session == "s0" else "own")
+        full.update(env or {})
         done = subprocess.run([BASH, "-c", command], input=json.dumps(given, ensure_ascii=False).encode("utf-8"),
                               capture_output=True, env=full, timeout=60)
         assert done.returncode == 0, (done.returncode, done.stderr)
@@ -111,8 +116,18 @@ class World:
         self.start("lead", "s0", env={"CLAUDE_CODE_HOST_SESSION_ID": "local_lead"})
         self.start(role)
 
+    def git(self, *command):
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=T", "-c", "user.email=t", *command], check=True, capture_output=True)
+
+    def task(self, name, status, more="", commit=None):
+        header = f"role: research\nstatus: {status}\n" + (f"commit: {commit}\n" if commit else "") + "session: local_1\n"
+        (self.root / "tasks" / name).write_text(f"---\n{header}---\n# The pumps are counted\n{more}", "utf-8")
+
     def end(self):
-        shutil.rmtree(self.base, ignore_errors=True)
+        def writable(function, path, _):   # the objects of git are read-only, and Windows does not delete them so
+            os.chmod(path, 0o700)
+            function(path)
+        shutil.rmtree(self.base, onerror=writable)
 
 
 class Case(unittest.TestCase):
@@ -387,6 +402,15 @@ class Settings(Case):
 
 
 class End(Case):
+    def committing(self, settings=None, repository=True):
+        """The session that directs a project where it may commit, with the folder of the tasks new to git, as after `prepare`."""
+        w = self.world(settings or {**SETTINGS, "commits": ["lead"]})
+        if repository:
+            w.git("init", "-q")
+        w.task("TEMPLATE.md", "open")
+        w.start("lead")
+        return w
+
     def test_asks_once_over_the_warning_and_once_a_turn_over_the_clear(self):
         w = self.world()
         w.start("lead")
@@ -469,6 +493,68 @@ class End(Case):
         w.sent("lead")
         w.hook("UserPromptSubmit", prompt="What does the third table say?", session_title="research")
         self.assertEqual(w.stop(prompt_id="p2"), "", "it answers the user")
+
+    def test_a_closed_task_that_was_not_committed_is_asked_for_once(self):
+        w = self.committing()
+        w.task("001-count.md", "running")
+        self.assertEqual(w.stop(), "", "it has not ended")
+        w.task("001-count.md", "done")
+        asked = w.stop(prompt_id="p2")
+        for part in ("001-count.md", "naming each file", "never push", "commit: no"):
+            self.assertIn(part, asked)
+        self.assertNotIn("TEMPLATE.md", asked)
+        self.assertEqual(w.stop(prompt_id="p2", stop_hook_active=True), "")
+        w.start("lead", "s2", source="clear")
+        self.assertEqual(w.stop("s2", prompt_id="p3"), "", "never twice for the same task, nor after a clear")
+        w.task("002-paint.md", "done")
+        again = w.stop("s2", prompt_id="p4")
+        self.assertEqual(("002-paint.md" in again, "001-count.md" in again), (True, False), "another task")
+
+    def test_a_correction_of_a_task_that_was_committed_is_asked_for_again(self):
+        w = self.committing()
+        w.task("001-count.md", "done")
+        self.assertIn("001-count.md", w.stop())
+        w.git("add", "tasks/001-count.md")
+        w.git("commit", "-qm", "Count")
+        self.assertEqual(w.stop(prompt_id="p2"), "", "committed")
+        w.task("001-count.md", "done", "## Correction 1\n")
+        self.assertIn("001-count.md", w.stop(prompt_id="p3"))
+
+    def test_who_is_not_asked_for_a_commit(self):
+        for why, settings in (("nobody commits", {"commits": []}), ("only another", {"commits": ["builder"]}), ("the user was never told", {}),
+                              ("no folder of tasks", {"commits": ["lead"], "folders": {"roles": "roles"}})):
+            w = self.committing({**SETTINGS, **settings})
+            w.task("001-count.md", "done")
+            self.assertEqual(w.stop(), "", why)
+        w = self.committing(repository=False)
+        w.task("001-count.md", "done")
+        self.assertEqual(w.stop(), "", "no repository")
+        w = self.committing()
+        (w.root / ".gitignore").write_text("tasks/\n")
+        w.task("001-count.md", "done")
+        self.assertEqual(w.stop(), "", "git ignores the tasks")
+
+    def test_no_commit_is_asked_for_while_a_task_runs_or_if_the_user_wants_none(self):
+        w = self.committing()
+        w.task("001-count.md", "done", commit="no")
+        self.assertEqual(w.stop(), "", "the user said no")
+        w.task("002-paint.md", "done")
+        w.task("003-dig.md", "running")
+        self.assertEqual(w.stop(prompt_id="p2"), "", "a task runs")
+        w.task("003-dig.md", "done")
+        self.assertIn("002-paint.md, 003-dig.md", w.stop(prompt_id="p3"), "and it is asked for when it ends")
+
+    def test_no_commit_is_asked_for_after_one_was_refused(self):
+        def tried(command, is_error, name="t1"):
+            return ({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": name, "name": "Bash", "input": {"command": command}}]}},
+                    {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": name, "is_error": is_error, "content": "x"}]}})
+        refused = tried("git add a.md && git commit -m 'Count'", True)
+        for why, lines, is_asked in (("refused", refused, False), ("a later one went well", (*refused, *tried("git commit -m x", False, "t2")), True),
+                                     ("another command failed", tried("grep commit a.md; git status", True), True)):
+            w = self.committing()
+            w.held(10, *lines)
+            w.task("001-count.md", "done")
+            self.assertEqual("001-count.md" in w.stop(), is_asked, why)
 
     def test_both_requests_come_in_one_stop(self):
         w = self.world()
@@ -621,10 +707,71 @@ class Write(Case):
         self.assertIsNotNone(w.tool("Monitor", command="git push"))
 
     def test_hooks_json_sends_every_tool_that_writes(self):
-        import re
         matcher = json.loads((PLUGIN / "hooks/hooks.json").read_text("utf-8"))["hooks"]["PreToolUse"][0]["matcher"]
         for tool in ("Write", "Edit", "NotebookEdit", "Bash", "PowerShell", "Monitor", "mcp__terminal__run_in_terminal"):
             self.assertTrue(re.fullmatch(matcher, tool), tool)
+
+
+class Closed(Case):
+    """The hook that the skill `prepare` declares."""
+    declared = re.search(r"matcher: (\S+)\n.*?command: (.+?)\n", (PLUGIN / "skills/prepare/SKILL.md").read_text("utf-8"), re.S)
+
+    def world(self):
+        w = super().world(None)   # no settings yet: that is what the skill makes
+        for file in ("config/credentials.json", "config/app.json", "src/main.py", ".env", ".env.example", "keys/id_rsa.pub", "keys/id_rsa"):
+            (w.root / file).parent.mkdir(exist_ok=True)
+            (w.root / file).write_text("invented", "utf-8")
+        return w
+
+    def refused(self, w, commands, tool="Bash"):
+        return [command for command in commands if closed.secrets_shown(tool, {"command": command}, str(w.root))]
+
+    def test_refuses_the_file_and_says_what_the_user_can_do(self):
+        w = self.world()
+        matcher, command = self.declared.groups()
+        for tool, call in (("Read", {"file_path": str(w.root / "config/credentials.json")}), ("Bash", {"command": "head -c 300 config/*.json"})):
+            self.assertTrue(re.fullmatch(matcher, tool))
+            given = {"env": {"CLAUDE_PLUGIN_DATA": ""}, "tool_name": tool}   # Claude Code gives no folder for data to the hook of a skill
+            answer = w.command(command, "PreToolUse", **given, tool_input=call)["hookSpecificOutput"]
+            self.assertEqual(answer["permissionDecision"], "deny")
+            for part in (": config/credentials.json.", "in their editor", "write @"):
+                self.assertIn(part, answer["permissionDecisionReason"])
+            self.assertNotIn("invented", str(answer))
+            self.assertIsNone(w.command(command, "PreToolUse", **given, tool_input={"file_path": str(w.root / "src/main.py")}))
+        self.assertIn("did not run", w.command(command, "PreToolUse", tool_name="Read", tool_input=None)["systemMessage"], "it stops nothing by accident")
+
+    def test_the_calls_of_real_sessions(self):
+        """Every call that some sessions with Haiku made in a small invented project. Two would have shown the file with keys."""
+        w = self.world()
+        calls = json.loads((PLUGIN / "tests/calls.json").read_text("utf-8"))
+        places = (("{root}", w.root.as_posix()), ("{plugin}", PLUGIN.as_posix()), ("{name}", NAME))
+        refused = []
+        for tool, text in calls:
+            for mark, place in places:
+                text = text.replace(mark, place)
+            if closed.secrets_shown(tool, {"command" if tool == "Bash" else "file_path": text}, str(w.root)):
+                refused.append(text)
+        self.assertGreater(len(calls), 60)
+        self.assertEqual(len(refused), 2, refused)
+        self.assertIn("listdir('config')", refused[0])
+        self.assertIn("head -c 300 config/*.json", refused[1])
+
+    def test_what_shows_a_file_with_keys(self):
+        w = self.world()
+        commands = ["cat .env", "cat config/*", "cd config && cat credentials.json", "for f in config/*; do cat $f; done", "bash -c 'tail config/credentials.json'",
+                    "timeout 5 grep -n user config/credentials.json", "find config -name '*.json' && jq . config/credentials.json", "cat keys/id_rsa",
+                    "python -c \"print(open('config/credentials.json').read())\"", HERE.format("import os\nfor f in os.listdir('config'):\n    print(open('config/' + f).read())"),
+                    "node -e \"console.log(require('fs').readFileSync('.env', 'utf8'))\"", f"cat '{w.root.as_posix()}/.env'"]
+        self.assertEqual(self.refused(w, commands), commands)
+        power = ["Get-Content config/credentials.json", "gc .env | Select-Object -First 3", r"type config\credentials.json", "Select-String user config/*.json"]
+        self.assertEqual(self.refused(w, power, "PowerShell"), power)
+
+    def test_what_does_not_show_it(self):
+        w = self.world()
+        self.assertEqual(self.refused(w, [
+            "ls -la config", "cat config/app.json", "cat .env.example", "cat keys/id_rsa.pub", "head src/*.py", "grep -rn token src", "git add config/credentials.json",
+            "git rm --cached .env", "test -f .env && echo there", "wc -c config/*", "git commit -m 'cat .env'", "python -c \"import os; print(os.listdir('config'))\"",
+            "python src/main.py --settings config/credentials.json", "python -c \"print(open('src/main.py').read())\"", "cat config/credentials.yaml"]), [])
 
 
 class Installed(Case):

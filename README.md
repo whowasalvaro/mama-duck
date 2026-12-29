@@ -56,17 +56,17 @@ In the desktop app a worker asks you for permissions in its own window. In the t
 |---|---|
 | `state` | The file with the state. The only required key |
 | `roles` | For each role: `writes` (patterns such as `notes/**`), `model`, and a `state` file of its own |
-| `lead`, `commits` | The role that directs; the roles that may change the git repository, and that commit finished work without asking again |
+| `lead`, `commits` | The role that directs; the roles that may change the git repository, and that commit finished work without asking again. `commit: no` in the header of a task file leaves that task out |
 | `language` | The language of every reply. Left out, the one you write in |
 | `clearAt` | Tokens at which a session is cleared: 200,000 |
 
 ## What it runs, and what it costs
 
-- Python scripts from this repository run when a session starts, at each message, before each write or shell command, and at the end of a turn. They read your settings, the files in `work/` and the session's transcript, to count its tokens, keep small notes in the plugin's data folder, write the order of `ooo` in the state, and send nothing over the network.
-- `prepare` reads the names of all your files and opens about ten; it leaves closed what looks like a secret.
+- Python scripts from this repository run when a session starts, at each message, before each write or shell command, and at the end of a turn. They read your settings, the files in `work/` and the session's transcript, to count its tokens, ask git which closed tasks are not committed, keep small notes in the plugin's data folder, write the order of `ooo` in the state, and send nothing over the network.
+- `prepare` reads the names of all your files and opens about ten. From then until that conversation is cleared, a hook refuses to open the files that may hold keys, by their names: `.env`, `credentials.json`, `*.pem` and the like.
 - Every worker is one more Claude session on your account. The use of a whole task was not measured.
 - The skills add about 430 tokens to every session (estimate).
-- Each write or shell command waits for its check: about 0.8 seconds on Windows.
+- Each write or shell command waits for its check: about 0.8 seconds on Windows. While `prepare` holds, each file that is opened too: 1.2.
 
 ## Does it help?
 
@@ -88,7 +88,8 @@ It helped in three and made little or no difference in four. With the roles, wha
 ## Limits
 
 - **Tried** on Windows 11, in the terminal and with the desktop app's program, run without its window. In that window, version 0.7.2: a session cleared itself and went on, a button stopped it, a write outside the role was refused, and the four skills were used. **Not tried:** macOS, Linux.
-- The window showed four faults, mended in 0.7.3 and not tried there again: a worker without its role at its first message, `lead` without its own after `pause`, nothing committed, and replies in English to somebody who writes in Spanish.
+- In the same window, version 0.7.3: a worker had its role from its first message, `lead` kept its own after `pause`, and the replies were in the user's language. One of two closed tasks stayed uncommitted. Since 0.7.4 the session is asked once for that commit; this was not tried in the window.
+- The hook for files with keys avoids slips and is no protection. It does not see a search over a whole folder (`grep -r`), `git show`, nor what a program opens. It may refuse a harmless file, such as `tokens.json` or a public certificate; `.env.example` and `.pub` pass. After `prepare`, what holds is Claude Code's own rules, such as `Read(.env)` under `permissions.deny`.
 - In the desktop app a worker takes its role from its first message, after the words that the app puts there (seen in 2.1.358). If the app changes them, the role comes with the second message.
 - `pause` does not clear a session connected to Remote Control: the app says so, not tried. The clearing by itself was seen to work there.
 - The write check stops mistakes, not intent: it does not see what a script does when it runs, nor files outside the project.

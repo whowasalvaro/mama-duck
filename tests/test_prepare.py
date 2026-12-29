@@ -182,13 +182,14 @@ class Look(unittest.TestCase):
 
     def test_names_what_speaks_of_the_project_and_warns_of_secrets(self):
         self.make("README.md", "docs/index.md", "package.json", ".github/workflows/ci.yml", "tests/test_a.py", ".env", "keys/server.pem", "conf/credentials.json",
-                  "src/tokenizer.py", "node_modules/a/package.json")
+                  "src/tokenizer.py", ".env.example", "keys/id_rsa.pub", "node_modules/a/package.json")
         said = {line.split(": ")[0]: line for line in self.look().splitlines()}
         self.assertIn("README.md, docs/index.md", said["May say what the project is"])
         for file in ("package.json", ".github/workflows/ci.yml", "tests/test_a.py"):
             self.assertIn(file, said["May say how it is built and checked"])
         secret = said["May hold secrets, do not open"]
-        self.assertEqual([file in secret for file in (".env", "keys/server.pem", "conf/credentials.json", "src/tokenizer.py")], [True, True, True, False])
+        self.assertEqual([file in secret for file in (".env,", "keys/server.pem", "conf/credentials.json", "src/tokenizer.py", ".env.example", "id_rsa.pub")],
+                         [True, True, True, False, False, False])
         self.assertIn("node_modules/", said["Left out, not looked at"])
 
     def test_in_a_repository_it_follows_git_and_hides_a_key_in_the_history(self):

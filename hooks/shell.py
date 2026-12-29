@@ -595,6 +595,7 @@ class Walk:
         program = re.sub(r"\.exe$", "", re.split(r"[/\\]", (self.expand(words[0]) or [""])[0])[-1].lower())
         args = words[1:]
         plain = [(self.expand(arg) or [arg])[0] for arg in args]
+        self.ran(program, args, text)
         if program in ("cd", "pushd", "chdir", "set-location", "sl"):
             targets = loose(plain)
             if targets and UNKNOWN not in targets[0] and targets[0] != "-":
@@ -641,6 +642,9 @@ class Walk:
             writer = POWER.get(program) if is_power else UNIX.get(program)
             for word in (writer or SHARED.get(program) or (lambda _: []))(args):
                 self.write(word)
+
+    def ran(self, program, args, text):
+        """Called with each program found, what it is given and what it is fed: closed.py looks there at what is read."""
 
     def is_known(self, word):
         name = re.sub(r"\.exe$", "", re.split(r"[/\\]", word)[-1].lower())

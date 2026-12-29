@@ -18,9 +18,9 @@ CHECKS = re.compile(
     r"(package|composer)\.json|pyproject\.toml|setup\.(py|cfg)|(tox|pytest)\.ini|noxfile\.py|requirements.*\.txt|environment\.ya?ml|(gnu)?makefile|justfile"
     r"|cmakelists\.txt|cargo\.toml|go\.mod|pom\.xml|build\.gradle(\.kts)?|gemfile|.*\.(sln|csproj)|\.pre-commit-config\.yaml|\.gitlab-ci\.yml|snakefile|dvc\.yaml"
     r"|description|_quarto\.yml|mkdocs\.yml|\.?latexmkrc|(check|test|validate|lint|verify)[\w-]*\.\w+", re.I)
-SECRET = re.compile(
-    r"\.env(\..*)?|.*\.(pem|key|p12|pfx|jks|kdbx)|id_(rsa|dsa|ecdsa|ed25519).*|\.?(npmrc|netrc|pypirc|htpasswd|git-credentials)"
-    r"|.*(credential|secret|passw|api_?key|token)[^.]*(\.(json|ya?ml|toml|ini|cfg|conf|txt|csv|env))?", re.I)
+SECRET = re.compile(   # hooks/closed.py keeps these closed
+    r"(?!.*\.(pub|example|sample|template)$)(\.env(\..*)?|.*\.(pem|key|p12|pfx|jks|kdbx)|id_(rsa|dsa|ecdsa|ed25519).*|\.?(npmrc|netrc|pypirc|htpasswd|git-credentials)"
+    r"|.*(credential|secret|passw|api_?key|token)[^.]*(\.(json|ya?ml|toml|ini|cfg|conf|txt|csv|env))?)", re.I)
 KEY = re.compile(r"\b(sk-|gh[a-z]_|github_pat_|xox[a-z]-|AKIA)[\w-]{12,}|(?=[\w+=]*\d)(?=[\w+=]*[a-z])(?=[\w+=]*[A-Z])[\w+=]{32,}")
 
 
