@@ -1,11 +1,11 @@
 """At every start, clear and compaction, gives the session its role and the state of the work.
 
-The role is the session's title: `claude --name <role>`, or the title of the session in the desktop app. The app gives the
-title only after the first message, of a new session and of one that its tool `clear_session` cleared. So a first message that
-opens with the line `Role: <role>` names it too, and the role is also kept under the app's id of the session, which outlives a
-clear. This hook runs on each message as well: a session that learns its role late still gets it. A session where the user
-runs the skill `direct` or `ooo` by its name, with no role yet, is the one that directs the work. There, this hook also gives
-and ends the order to work while the user is away.
+The role is the session's title, or what the title says before a colon: `claude --name <role>`, or the title of the session in
+the desktop app. The app gives the title only after the first message, of a new session and of one that its tool `clear_session`
+cleared. So a first message that opens with the line `Role: <role>` names it too, and the role is also kept under the app's id of
+the session, which outlives a clear. This hook runs on each message as well: a session that learns its role late still gets it. A
+session where the user runs the skill `direct` or `ooo` by its name, with no role yet, is the one that directs the work. There,
+this hook also gives and ends the order to work while the user is away.
 """
 import json
 import os
@@ -13,24 +13,34 @@ import re
 import sys
 
 from away import REMINDERS, change_order, without_order
-from common import PLUGIN, Notes, run
+from common import PLUGIN, lasting, run
 
 ROOM = 9_500   # Claude Code cuts what a hook adds at 10,000 characters
 FROM_SESSION = "<cross-session-message"
 ROLE_LINE = re.compile(rf"\s*(?:{FROM_SESSION}[^>]*>\s*)?Role:\s*([\w.-]*\w)", re.I)
 # What the desktop app puts before the first message of a session that another one started, up to the line TASK.
 BACKGROUND, TASK = "Background (from the session that started this one):\n", "\nTask:\n"
+NO_TASK = re.compile(r"^No task yet\b", re.I | re.M)   # as the skill `ooo` has it written to a worker that is to wait
+
+
+def written(prompt):
+    """A message without what the app puts before it."""
+    message = prompt[re.match(REMINDERS, prompt, re.S).end():]
+    return message.partition(TASK)[2] if message.startswith(BACKGROUND) else message
 
 
 def role_named(project, prompt):
     """The role that a message gives to a session that has none, or None."""
     if re.match(rf"\s*/({re.escape(project.name)}:)?(direct|ooo)(\s|$)", prompt):
         return project.lead
-    message = prompt[re.match(REMINDERS, prompt, re.S).end():]
-    if message.startswith(BACKGROUND):
-        message = message.partition(TASK)[2]
-    line = ROLE_LINE.match(message)
+    line = ROLE_LINE.match(written(prompt))
     return line and line[1]
+
+
+def role_titled(project, title):
+    """The role that a title gives, or None. Claude often adds the task, `research: pumps`, and the app keeps the title so."""
+    name = (title or "").partition(":")[0].strip()
+    return name if name in project.roles else None
 
 
 def fitted(text, room, file):
@@ -108,27 +118,29 @@ def act(event, project, notes):
     if is_start:
         notes.python.parent.mkdir(parents=True, exist_ok=True)
         notes.python.write_text(sys.executable, "utf-8")
-    if FROM_SESSION in prompt[:200] or is_start and event.get("source") != "compact":
-        notes.write("owes")   # a task comes: the session that directs the work will want to know how it ends
+    kept, source = lasting(project, notes), event.get("source")
+    if NO_TASK.search(written(prompt)):
+        kept.drop("owes")
+    elif FROM_SESSION in prompt[:200] or is_start and source != "compact" and (source != "clear" or kept is notes):
+        kept.write("owes")   # a task comes: the session that directs the work will want to know how it ends
 
-    host = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")   # the app's id of this session
-    lasting = Notes(project.root, host) if host else notes
-    told = notes.read("role")
-    known = told or (None if title else lasting.read("role"))
-    role = next((r for r in (title, known, role_named(project, prompt)) if r in project.roles), None)
+    told, titled = notes.read("role"), role_titled(project, title)
+    known = told or (None if title else kept.read("role"))
+    role = next((r for r in (titled, known, role_named(project, prompt)) if r in project.roles), None)
     order = change_order(event, project, project.state_of(role) or project.settings["state"]) if (
         role and role == project.lead and not is_start) else None
     if not is_start and role in (told, None):
         return order and {"hookSpecificOutput": {"hookEventName": name, "additionalContext": f"[{project.name}] {order}"}}
     if role:
         notes.write("role", role)
-        lasting.write("role", role)
+        kept.write("role", role)
     if role and role == project.lead:
         socket = os.environ.get("CLAUDE_CODE_MESSAGING_SOCKET")
         notes.lead.parent.mkdir(parents=True, exist_ok=True)
+        host = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")
         notes.lead.write_text(json.dumps({"address": f"uds:{socket}" if socket else role, "host": host}), "utf-8")
     answer = {"hookEventName": name, "additionalContext": "\n\n".join(filter(None, (briefing(project, role), order)))}
-    if role and role != title:
+    if role and role != titled:
         answer["sessionTitle"] = role   # so that the role outlives a clear
     return {"hookSpecificOutput": answer}
 

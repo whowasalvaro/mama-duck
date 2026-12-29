@@ -153,6 +153,12 @@ class Notes:
         return True
 
 
+def lasting(project, notes):
+    """The notes that outlive a clear, kept under the desktop app's id of the session; elsewhere, those of the session."""
+    host = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")
+    return Notes(project.root, host) if host else notes
+
+
 def run(act):
     """Runs a hook: act(event, project, notes) gives the JSON it answers with, or None."""
     root = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()

@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 import shell
-from common import Notes, run
+from common import Notes, lasting, run
 
 TAIL = 1 << 20   # bytes of the transcript that are read first
 
@@ -117,11 +117,12 @@ def commit_request(event, project, notes, role):
 
 def message_request(project, notes, role):
     """Asked of a worker that got a task and sent no message since. The debt ends with the request: never asked twice."""
-    if role in (None, project.lead) or notes.read("owes") is None or not notes.lead.exists():
+    kept = lasting(project, notes)
+    if role in (None, project.lead) or kept.read("owes") is None or not notes.lead.exists():
         return None
-    notes.drop("owes")
-    return (f"The session `{project.lead}`, which directs the work, has not been told how this ended. Send it one message with "
-            f"SendMessage, to `{lead_of(notes)['address']}`: what is done or what stops it, and the file with the result.")
+    kept.drop("owes")
+    return (f"The session `{project.lead}`, which directs the work, has not been told how this ended. Before anything else, send it "
+            f"one message with SendMessage, to `{lead_of(notes)['address']}`: what is done or what stops it, and the file with the result.")
 
 
 def lead_of(notes):
@@ -136,12 +137,13 @@ def act(event, project, notes):
         to = re.sub(r" \[\w+\]$", "", str(call.get("to") or call.get("session_id")))
         is_sent = not (isinstance(reply, dict) and reply.get("success") is False)
         if is_sent and notes.lead.exists() and to in (project.lead, *lead_of(notes).values()):
-            notes.drop("owes")
+            lasting(project, notes).drop("owes")
         return None
     if event.get("background_tasks"):
         return None   # it has not ended: what is running will wake it
-    asked = [request for request in (save_request(event, project, notes, role), commit_request(event, project, notes, role),
-                                     message_request(project, notes, role)) if request]
+    # The message first: a state saved before it would say that it is still to be sent, and after a clear it would be sent again.
+    asked = [request for request in (message_request(project, notes, role), save_request(event, project, notes, role),
+                                     commit_request(event, project, notes, role)) if request]
     if not asked:
         return None
     # Keeps the turn open, as decision: block does, but is not shown to the user as an error.

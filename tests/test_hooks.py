@@ -219,6 +219,24 @@ class Start(Case):
         self.assertIn("none of the project's roles", w.briefing(session="s6", env=app), "a role that the settings no longer have")
         self.assertIsNone(w.hook("UserPromptSubmit", "s2", env=app, prompt="And now?"))
 
+    def test_the_role_outlives_a_clear_when_the_title_says_the_task_too(self):
+        w = self.world()
+        title, app = "research: pump count", {"CLAUDE_CODE_HOST_SESSION_ID": "local_1"}
+        w.start(session="s1", env=app)
+        w.hook("UserPromptSubmit", "s1", env=app, prompt=BACKGROUND + TASK, session_title=title)
+        cleared = w.start(title, "s2", source="clear", env=app)["hookSpecificOutput"]
+        self.assertIn("The role of this session is `research`.", cleared["additionalContext"])
+        self.assertNotIn("sessionTitle", cleared, "the title stays as it is")
+        self.assertIsNotNone(w.tool("Write", "s2", file_path=str(w.root / "memory/x.md")), "its limit holds")
+        for other in ("researching: pumps", "On research: pumps", "holiday: research"):
+            self.assertIn("none of the project's roles", w.briefing(other, "s3"), other)
+
+    def test_the_session_that_directs_is_told_in_the_app_when_it_may_open_another(self):
+        w = self.world()
+        when = "to a new session only if a message of the user began this turn"
+        self.assertIn(when, w.briefing("lead", "s0", env={"CLAUDE_CODE_HOST_SESSION_ID": "local_lead"}))
+        self.assertNotIn(when, w.briefing("lead", "s0"), "from the command line nothing is refused")
+
     def test_who_may_commit_is_told_that_the_user_lets_it(self):
         lets, only = "The user lets this session commit the project's work", "The git repository is changed only by: "
         for commits, lead, builder in (({"commits": ["lead"]}, [lets], [f"{only}lead."]), ({"commits": ["lead", "builder"]}, [lets], [lets]),
@@ -483,6 +501,34 @@ class End(Case):
         w.sent("lead", success=False)
         self.assertIn("SendMessage", w.stop(), "another session, and a message that did not leave")
 
+    def test_a_worker_that_told_the_lead_does_not_tell_it_again_after_a_clear(self):
+        w = self.world()
+        w.lead_and_worker()
+        app = {"CLAUDE_CODE_HOST_SESSION_ID": "local_1"}
+        task = '<cross-session-message from="uds:x" from-name="lead">\nRole: research\nDo the task in tasks/{}.md.\n</cross-session-message>'
+        for told in (True, False):
+            w.hook("UserPromptSubmit", "s1", env=app, prompt=task.format("001"), session_title="research")
+            if told:
+                w.hook("PostToolUse", "s1", env=app, tool_name="SendMessage", tool_input={"to": "lead"}, tool_response={"success": True})
+            w.start("research", "s2", source="clear", env=app)
+            w.hook("UserPromptSubmit", "s2", env=app, prompt="This session was cleared automatically.", session_title="research")
+            self.assertEqual("SendMessage" in w.stop("s2", env=app), not told, "cleared with its message sent" if told else "cleared halfway")
+        w.hook("UserPromptSubmit", "s2", env=app, prompt=task.format("002"), session_title="research")
+        self.assertIn("SendMessage", w.stop("s2", env=app, prompt_id="p2"), "its next task, by message")
+
+    def test_a_worker_that_is_to_wait_for_its_task_owes_no_message(self):
+        w = self.world()
+        w.lead_and_worker()
+        wait = "Role: research\nNo task yet. End your turn: a message will bring it."
+        w.start(session="s2")
+        given = w.hook("UserPromptSubmit", "s2", prompt=REMINDER + BACKGROUND + wait)["hookSpecificOutput"]
+        self.assertIn("The role of this session is `research`.", given["additionalContext"])
+        self.assertEqual(w.stop("s2"), "")
+        w.hook("UserPromptSubmit", "s2", prompt='<cross-session-message from="uds:x">\nRole: research\nDo the task in tasks/002.md.', session_title="research")
+        self.assertIn("SendMessage", w.stop("s2", prompt_id="p2"), "now it has one")
+        in_skill = re.sub(r"\n +", "\n", (PLUGIN / "skills/ooo/SKILL.md").read_text("utf-8"))
+        self.assertIn(wait.replace("research", "<role>"), in_skill, "the words that the hook knows")
+
     def test_who_is_not_stopped_for_a_message(self):
         w = self.world()
         w.start("research")
@@ -561,8 +607,8 @@ class End(Case):
         w.lead_and_worker()
         w.held(2000)
         reason = w.stop()
-        self.assertIn("states/research.md", reason)
         self.assertIn("SendMessage", reason)
+        self.assertIn("states/research.md", reason.split("SendMessage")[1], "the message first, or the state says that it is still to be sent")
 
 
 # What each role is refused and allowed. The commands run nowhere: a hook reads them before.

@@ -5,7 +5,7 @@ description: Directs a piece of work through other sessions. Plans it, writes on
 
 # Direct
 
-You plan, hand out, check and answer the user. The workers do the work: each starts empty, sees only its role, the state and its task file, and ends with a report. A task goes as well as its file is written, and is done when you have checked it.
+You plan, hand out, check and answer the user. The workers do the work: each sees its role, the state and its task file, and ends with a report. A task goes as well as its file is written, and is done when you have checked it.
 
 The message at the start of this session gives its role and says where the state and the tasks are. If there was none, use the skill `prepare`. If it gave no role, ask the user to run this skill by its name, with the request: that gives it.
 
@@ -13,7 +13,7 @@ If the state says that the user is away, that section prevails over every step h
 
 ## 1. Pick up
 
-Read the state and list the tasks whose `status` is not `done`. A task with a report goes to step 4. One without may still be running: its session is in the file.
+Read the state and list the tasks whose `status` is not `done`. A task with a report goes to step 4. One without may still be running, in the session that its file names: if that stands idle, write to it again.
 
 ## 2. Plan
 
@@ -31,7 +31,7 @@ Tell the user the plan in a line or two and go on: the request is leave to do wh
 
 ## 3. Launch
 
-«Launching a worker», in the message at the start, says how, and how to write again. The first message gives the worker its role and its task:
+«Launching a worker», in the message at the start, says when and how, and how to write again. The message:
 
 ```text
 Role: <role>
@@ -64,4 +64,4 @@ After `## Correction 2` stop. The task was probably wrong: tell the user what ho
 
 ## The state
 
-It is all you will have after a clear: write it for someone who has seen nothing. Rewrite it when a task is launched or closed, or the user decides something. What is finished goes to a line or goes out.
+It is all you will have after a clear: write it for someone who has seen nothing. Rewrite it when a task is launched or closed, or the user decides something. What is finished gets a line or goes out.
