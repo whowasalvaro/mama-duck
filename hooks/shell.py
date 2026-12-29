@@ -1,28 +1,42 @@
-"""Reads a shell command before it runs: which files it would write, and which repositories it would change.
+"""Reads a shell command before it runs: which files it would write, remove or move, and which repositories it would change.
 
 `changes()` cuts the command into simple commands, as a shell does, follows the folder and the variables from one to the
 next, looks inside what wraps another command (`bash -c`, `timeout`, `xargs`, `$(...)`, inline Python) and asks of each
-program what it writes. What it cannot know, such as what a script file does, it leaves out.
+program what it writes and what it takes away. What it cannot know, such as what a script file does, it leaves out; but a
+command that removes or moves something that cannot be told is given as `unsure`.
 """
 import ast
+import fnmatch
 import itertools
 import os
 import re
+import time
+
+from common import braces, linked
 
 UNKNOWN = "\0"                                        # stands for text that only exists while the command runs
 VARIABLE = re.compile("\x02(.+?)\x03")                # a variable inside a word
+FOUND = "\x02{}\x03"                                  # what `find` or `xargs` puts in place of {}
 NOWHERE = re.compile(r"/dev/(null|std\w+|tty|fd/\d+)|nul|\$null|-|&\d", re.I)
-ASSIGNED = re.compile(r"([A-Za-z_]\w*)\+?=(.*)", re.S)
+ASSIGNED = re.compile(r"([A-Za-z_]\w*)(?<!\+)=(.*)", re.S)
+ADDED = re.compile(r"([A-Za-z_]\w*)\+=(.*)", re.S)
 DOTNET = re.compile(r"""\[(?:System\.)?IO\.(?:File|Directory)\]::(\w+)\(\s*(["'])(.*?)\2(?:\s*,\s*(["'])(.*?)\4)?""", re.I)
 PATH_LIKE = re.compile(r"[\w .()@~:-]*[/\\][\w .()@~:/\\-]*")
 INLINE = {"node", "deno", "ruby", "php", "perl"}      # with -e: code that is only searched for the paths it quotes
-INLINE_WRITES = re.compile(r"write|append|unlink|rename|copy|mkdir|\brm|remove|open\W.*[>'\"][wa>]", re.I | re.S)
+INLINE_WRITES = re.compile(r"write|append|copy|mkdir|open\W.*[>'\"][wa>]", re.I | re.S)
+MOST = 5_000                                          # texts that a word can stand for
+SECONDS = 10                                          # to look into folders; the hook has 30
+WILD = re.compile(r"[*?\[]")
+INLINE_TAKES = re.compile(r"unlink|\brename|\b(rm|remove|delete)\w*\s*\(", re.I)
+INLINE_FILES = re.compile(r"unlink|\brm(dir|tree)?(Sync|_rf?)?\s*\(")   # these remove files, and nothing else is called so
+BLOCKS = {"if", "elseif", "foreach", "for", "while", "until", "switch", "=", "return"}   # in PowerShell, a ( after them is no argument
 LEADING = {"if", "then", "else", "elif", "do", "while", "until", "!", "time"}    # another command follows them
 
 
 class Command:
     def __init__(self):
         self.words, self.files, self.text = [], [], ""   # its words; the files it is sent to; what it is fed
+        self.is_fed = self.is_inner = False              # after a |; inside the { } of PowerShell
 
 
 def after_document(source, start, mark):
@@ -58,13 +72,44 @@ def closing(source, start):
     return len(source)
 
 
+class TooMuch(Exception):
+    """A folder could not be looked over in time."""
+
+
+def entries(folder, until):
+    """All that a folder holds, itself left out. Links are not followed."""
+    for at, folders, files in os.walk(folder):
+        if time.monotonic() >= until:
+            raise TooMuch
+        for name in (*folders, *files):
+            yield os.path.join(at, name)
+
+
+def matches(path, until, is_power):
+    """What a path with wildcards names now, as the shell finds it before the program runs. ** goes down any number of folders."""
+    folder, name = os.path.split(path)
+    if not WILD.search(path) or folder == path:
+        return [path] if os.path.lexists(path) else []
+    found = []
+    for at in matches(folder, until, is_power):
+        if name == "**":
+            found += [at, *entries(at, until)]
+            continue
+        try:
+            names = os.listdir(at) if WILD.search(name) else [name] if os.path.lexists(os.path.join(at, name)) else []
+        except OSError:   # not a folder
+            continue
+        found += [os.path.join(at, one) for one in names if one == name or fnmatch.fnmatch(one, name) and (is_power or one[0] != "." or name[0] == ".")]
+    return found
+
+
 class Reader:
     """Cuts a script into commands. `inner` holds the scripts found inside $( ) and ` `."""
 
     def __init__(self, source, is_power):
         self.source, self.is_power, self.at = source, is_power, 0
         self.commands, self.inner = [], []
-        self.command, self.word, self.role, self.waiting = Command(), None, "word", []
+        self.command, self.word, self.role, self.waiting, self.depth = Command(), None, "word", [], 0
         while self.at < len(source):
             self.step()
         self.end_command()
@@ -96,6 +141,7 @@ class Reader:
         if self.command.words or self.command.files:
             self.commands.append(self.command)
         self.command, self.role = Command(), "word"
+        self.command.is_inner = self.depth > 0
         if mark:
             self.commands.append(mark)
 
@@ -130,6 +176,9 @@ class Reader:
             self.at += 1
         elif c == "#" and self.word is None:
             self.at = self.upto("\n", i)
+        elif c == ">" and "[[" in self.command.words and "]]" not in self.command.words:   # it compares
+            self.add(c)
+            self.at += 1
         elif c == ">" or c == "&" and ahead == ">":
             self.redirect()
         elif c == "<":
@@ -139,19 +188,37 @@ class Reader:
             self.at += len(sign)
         elif c in ";|&":
             self.end_command()
+            self.command.is_fed = c == "|" and "|" not in (ahead, source[i - 1:i])
             self.at += 1
+        elif c == "(" and self.arithmetic():
+            self.at = self.arithmetic()
+        elif c == "(" and self.is_power and self.word is None and self.command.words and self.command.words[-1].lower() not in BLOCKS:
+            end = closing(source, i + 1)   # Remove-Item (Join-Path a b)
+            self.inner.append(source[i + 1:end])
+            self.add(UNKNOWN)
+            self.at = end + 1
         elif c in "()":
             self.end_command(c)
             self.at += 1
         elif c == "{" and self.word is None and (self.is_power or ahead.isspace()):
+            self.depth += self.is_power
             self.end_command()
             self.at += 1
         elif c == "}" and (self.word is None or self.is_power and "{" not in self.word):
             self.end_command()
+            self.depth = max(0, self.depth - self.is_power)
             self.at += 1
         else:
             self.add(c)
             self.at += 1
+
+    def arithmetic(self):
+        """Where (( )) ends, if one begins here: a > in it compares."""
+        source, i = self.source, self.at
+        if self.is_power or self.word is not None or not source.startswith("((", i):
+            return None
+        end = closing(source, i + 2)
+        return end + 2 if source.startswith("))", end) else None
 
     def redirect(self):
         if self.word is not None and re.fullmatch(r"\d|\*", self.word):   # 2>file
@@ -193,7 +260,7 @@ class Reader:
         elif source.startswith("$(", i):
             end = closing(source, i + 2)
             self.inner.append(source[i + 2:end])
-            self.add(UNKNOWN)
+            self.add("/tmp/new" if re.fullmatch(r"\s*mktemp( +-[dqu]+)*\s*", self.inner[-1]) else UNKNOWN)
             self.at = end + 1
         elif source.startswith("${", i) and not (name and name[2]):   # ${name%.md}
             self.add(UNKNOWN)
@@ -237,14 +304,9 @@ def valued(args, *names):
     return found
 
 
-def last(args, options=""):
-    """What a copy writes: the folder of -t, or its last argument."""
-    return valued(args, "-t", "--target-directory") or loose(args, options)[1:][-1:]
-
-
 def in_place(args):
     """The files of sed -i or perl -i: all but the script."""
-    if not any(re.match(r"-[a-zA-Z0]{0,3}i|--in-place", arg) for arg in args):
+    if not any(re.match(r"-[a-ln-zE0]{0,3}i|--in-place", arg) for arg in args):
         return []
     before_script = [arg for arg in args if re.match(r"-[a-zA-Z0]*[ef]$|--(expression|file)$", arg)]
     files = [arg for arg in loose(args, " ".join(before_script)) if arg]
@@ -276,19 +338,47 @@ def curl(args):
 
 
 UNIX = {
-    **dict.fromkeys(("rm", "rmdir", "unlink", "shred", "tee"), loose),
+    "tee": loose,
     "touch": lambda args: loose(args, "-d -t -r"),
     "mkdir": lambda args: loose(args, "-m"),
     "truncate": lambda args: loose(args, "-s -r"),
-    "mv": lambda args: loose(args, "-t -S") + valued(args, "-t", "--target-directory"),
-    **dict.fromkeys(("cp", "ln"), last),
-    **dict.fromkeys(("rsync", "scp"), lambda args: loose(args)[1:][-1:]),
-    "install": lambda args: loose(args, "-m -o -g") if "-d" in args else last(args, "-m -o -g"),
+    "install": lambda args: loose(args, "-m -o -g") if "-d" in args else [],
     "dd": lambda args: [arg[3:] for arg in args if arg.startswith("of=")],
     "sed": in_place, "perl": in_place,
     "patch": lambda args: [] if "--dry-run" in args else valued(args, "-d") or loose(args, "-i -p")[:1] or ["."],
     "zip": lambda args: loose(args)[:1],
-    **dict.fromkeys(("gzip", "gunzip", "bzip2", "xz"), lambda args: [] if {"-c", "-l", "-t"} & set(args) else loose(args)),
+}
+
+
+def is_dry(args):
+    return any(re.match(r"-[a-zA-Z]*n|--dry-run$", arg) for arg in args)
+
+
+def placed(options=""):
+    """What a copy or a move of Unix takes and where it puts it: (sources, target), the folder of -t or the last argument."""
+    def split(args):
+        target, rest = valued(args, "-t", "--target-directory"), loose(args, f"-t --target-directory {options}")
+        return (rest, target[0]) if target else (rest[:-1], rest[-1]) if rest[1:] else ([], None)
+    return split
+
+
+def synced(args):
+    return ([], None) if is_dry(args) else placed("-e --exclude --include")(args)
+
+
+UNIX_PLACES = {   # what copies and moves
+    "cp": placed("-S"), "ln": placed("-S"), "mv": placed("-S"), "rsync": synced, "scp": placed("-i -P -o -F"),
+    "install": lambda args: ([], None) if "-d" in args else placed("-m -o -g")(args),
+}
+UNIX_TAKES = {   # what is gone, or no longer what it was, once the program ends
+    **dict.fromkeys(("rm", "rmdir", "unlink", "rimraf", "trash", "trash-put"), loose),
+    "shred": lambda args: loose(args, "-n -s"),
+    "mv": lambda args: placed("-S")(args)[0],
+    "rename": lambda args: loose(args)[1:],
+    "rsync": lambda args: [] if is_dry(args) else (synced(args)[0] if "--remove-source-files" in args else []) + (
+        [synced(args)[1]] if any(arg.startswith("--del") for arg in args) and synced(args)[1] else []),
+    **dict.fromkeys(("gzip", "gunzip", "bzip2", "xz"), lambda args: [] if any(
+        re.match(r"-[a-zA-Z0-9]*[cltk]|--(stdout|to-stdout|list|test|keep)$", arg) for arg in args) else loose(args, "-S")),
 }
 SWITCHES = re.compile(r"-(f|fo.*|rec.*|app.*|nocl.*|non.*|pas.*|wh.*|conf.*|verb.*|noty.*|dir.*|wait|r|p)$", re.I)
 
@@ -321,29 +411,53 @@ def cmdlet(*names, places=1, start=0):
     return written
 
 
-def both(*writers):
-    return lambda args: [path for writer in writers for path in writer(args)]
-
-
 PATHS = ("path", "literalpath", "filepath")
 CMDLETS = {
     ("set-content", "sc", "add-content", "ac", "out-file", "tee-object", "tee", "export-csv", "epcsv", "export-clixml",
      "start-transcript", "new-item", "ni", "mkdir", "md"): cmdlet(*PATHS),
-    ("clear-content", "clc", "remove-item", "ri", "rm", "del", "erase", "rd", "rmdir"): cmdlet(*PATHS, places=99),
-    ("copy-item", "cp", "copy", "cpi", "expand-archive", "compress-archive"):
-        cmdlet("destinationpath", start=1),
-    ("move-item", "mv", "move", "mi"): both(cmdlet(*PATHS), cmdlet("destinationpath", start=1)),
-    ("rename-item", "ren", "rni"): cmdlet(*PATHS),
+    ("clear-content", "clc"): cmdlet(*PATHS, places=99),
+    ("expand-archive", "compress-archive"): cmdlet("destinationpath", start=1),
     ("invoke-webrequest", "iwr", "curl", "wget", "invoke-restmethod", "irm"): cmdlet("outfile", places=0),
 }
 POWER = {name: writer for names, writer in CMDLETS.items() for name in names}
+REMOVERS = {"remove-item", "ri", "rm", "del", "erase", "rd", "rmdir"}
+MOVERS = {"move-item", "mv", "move", "mi"}
+LISTERS = {"get-childitem", "gci", "ls", "dir", "get-item", "gi"}
+
+
+def power_placed(args):
+    target = cmdlet("destinationpath", start=1)(args)
+    return cmdlet(*PATHS)(args), target[0] if target else None
+
+
+def is_piped(args):
+    """Whether what a cmdlet works on comes from the one before: it names no path of its own."""
+    named, rest = parameters(args)
+    return not rest and not any(full.startswith(name) for name in named for full in PATHS)
+
+
+POWER_PLACES = dict.fromkeys({"copy-item", "cp", "copy", "cpi"} | MOVERS, power_placed)
+POWER_TAKES = {**dict.fromkeys(REMOVERS, cmdlet(*PATHS, places=99)), **dict.fromkeys(MOVERS | {"rename-item", "ren", "rni"}, cmdlet(*PATHS))}
 SHARED = {   # the same in every shell
     "tar": packed, "curl": curl,
     "unzip": lambda args: [] if {"-l", "-p", "-t"} & set(args) else valued(args, "-d") or ["."],
     "wget": lambda args: downloaded("O", "--output-document")(args) or valued(args, "-P", "--directory-prefix") or ["."],
     **dict.fromkeys(("sort", "pandoc"), lambda args: valued(args, "-o", "--output")),
-    "robocopy": cmdlet(start=1), "xcopy": cmdlet(start=1),
 }
+
+
+def mirrored(args):
+    """robocopy and xcopy, whose switches begin with /."""
+    rest = [arg for arg in args if not re.fullmatch(r"/\w+(:\S*)?", arg)]
+    return (rest[:1], rest[1]) if rest[1:] else ([], None)
+
+
+def purged(args):
+    switches, (source, target) = {arg.upper() for arg in args}, mirrored(args)
+    return (source if {"/MOV", "/MOVE"} & switches else []) + ([target] if {"/MIR", "/PURGE"} & switches and target else [])
+
+
+SHARED_PLACES = {"robocopy": mirrored, "xcopy": mirrored}
 
 
 # ---------- git and gh ----------
@@ -352,16 +466,17 @@ READS = set("""status diff log show ls-files ls-tree ls-remote cat-file rev-pars
     merge-base for-each-ref show-ref name-rev check-ignore check-attr diff-tree diff-index diff-files count-objects var help
     version whatchanged range-diff cherry fsck archive clone init --version --help""".split())
 SHOWS = {   # commands that only read with these first arguments; None: also with no argument
-    "stash": ("list", "show"), "submodule": (None, "status", "summary"), "tag": (None, "-l", "--list", "-n", "-v"),
+    "stash": ("list", "show"), "submodule": (None, "status", "summary"),
     "remote": (None, "-v", "show", "get-url"), "worktree": ("list",), "notes": (None, "list", "show"),
-    "reflog": (None, "show", "list", "exists"), "lfs": (None, "ls-files", "status", "env"),
+    "lfs": (None, "ls-files", "status", "env"),
     "apply": ("--check", "--stat", "--numstat", "--summary"), "bisect": ("log", "view"), "bundle": ("verify", "list-heads"),
 }
+LISTS_TAGS = {"-l", "--list", "-v", "--verify", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"}
 GH_READS = {"view", "list", "status", "checks", "diff", "watch", "download", "clone"}
 
 
 def git_change(args):
-    """(folder of -C or None, the git subcommand if it changes something)."""
+    """(folder of -C or None, the subcommand, what follows it, whether it changes something)."""
     folder, i = None, 0
     while i < len(args) and args[i].startswith("-") and args[i] not in READS:
         if args[i] == "-C":
@@ -378,11 +493,33 @@ def git_change(args):
             re.match(r"--(unset|remove|rename|add|replace|edit)|-e$|unset$|edit$", arg) for arg in rest)
     elif sub == "fetch":
         reads = not any(":" in arg and "://" not in arg and ":refs/remotes/" not in arg for arg in rest)
+    elif sub == "tag":
+        reads = not loose(rest) or bool(LISTS_TAGS & {arg.split("=")[0] for arg in rest}) or first.startswith("-n")
+    elif sub == "reflog":
+        reads = first not in ("expire", "delete", "drop", "write")
+    elif sub == "symbolic-ref":
+        reads = len(loose(rest)) == 1 and not {"-d", "--delete", "-m"} & set(rest)
     elif sub in SHOWS:
-        reads = first in SHOWS[sub] or sub == "tag" and first.startswith("-n")
+        reads = first in SHOWS[sub]
     else:
         reads = sub in READS
-    return folder, None if reads else sub
+    return folder, sub, rest, not reads
+
+
+def git_takes(sub, args):
+    """(files that a git command takes or puts back as they were, whether it does so in the whole repository)."""
+    named = args[args.index("--") + 1:] if "--" in args else None
+    if sub in ("rm", "mv"):
+        return ([] if "--cached" in args or is_dry(args) else loose(args) if sub == "rm" else loose(args)[:-1]), False
+    if sub == "clean":
+        return ([] if is_dry(args) else loose(args, "-e") or ["."]), False
+    if sub == "restore":
+        return ([] if {"--staged", "-S"} & set(args) and not {"--worktree", "-W"} & set(args) else loose(args, "-s --source")), False
+    if sub == "checkout":
+        return (loose(args, "-b -B --orphan") if named is None else named), False
+    if sub == "stash" and (not args or args[0] in ("push", "save") or args[0].startswith("-")):
+        return named or [], not named
+    return [], sub == "reset" and "--hard" in args
 
 
 def gh_change(args):
@@ -398,8 +535,9 @@ def gh_change(args):
 
 # ---------- inline Python ----------
 
-ON_PATH = {"write_text", "write_bytes", "unlink", "rmdir", "mkdir", "touch", "symlink_to", "hardlink_to"}
-FIRST = {"os.remove", "os.unlink", "os.rmdir", "os.removedirs", "os.mkdir", "os.makedirs", "os.truncate", "shutil.rmtree"}
+ON_PATH = {"write_text", "write_bytes", "mkdir", "touch", "symlink_to", "hardlink_to"}
+FIRST = {"os.mkdir", "os.makedirs", "os.truncate"}
+GONE = {"os.remove", "os.unlink", "os.rmdir", "os.removedirs", "shutil.rmtree"}
 SECOND = {"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copytree", "os.symlink", "os.link"}
 MOVES = {"os.rename", "os.renames", "os.replace", "shutil.move"}
 SAVES = {"to_csv", "to_parquet", "to_excel", "to_feather", "to_pickle", "savefig", "save", "savez", "savetxt", "extractall"}
@@ -407,10 +545,12 @@ RUNS = {"run", "call", "check_call", "check_output", "Popen", "system", "popen",
 
 
 class Python:
-    """What an inline program writes and runs. A path that it cannot work out makes every path the program names count."""
+    """What an inline program writes, takes away and runs. If it cannot work out a path that is written, every path the program
+    names counts; one that is taken away leaves it unsure."""
 
     def __init__(self, code):
         self.paths, self.scripts, self.folder, is_sure = [], [], None, True
+        self.taken, self.placed, self.is_unsure = [], [], False   # what goes; the (source, target) of each copy or move
         try:
             tree = ast.parse(code)
         except SyntaxError:
@@ -424,23 +564,28 @@ class Python:
                                      (alias.name, module + alias.name) for alias in node.names)
             elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
                 self.names.setdefault(node.targets[0].id, []).append(node.value)
-            elif isinstance(node, ast.For) and isinstance(node.target, ast.Name):
+            elif isinstance(node, (ast.For, ast.comprehension)) and isinstance(node.target, ast.Name):
                 self.names.setdefault(node.target.id, []).append(node.iter)
             elif isinstance(node, (ast.arg, ast.AugAssign)):
                 name = node.arg if isinstance(node, ast.arg) else getattr(node.target, "id", "")
                 self.names.setdefault(name, []).append(None)
+        self.has_paths = any(name.startswith("pathlib") for name in self.imported.values())
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
                 for target in self.written(node):
                     values = self.values(target)
                     self.paths += values
                     is_sure = is_sure and bool(values)
+                for target in self.gone(node):
+                    values = self.values(target)
+                    self.taken += values
+                    self.is_unsure = self.is_unsure or not values
                 self.runs(node)
         if not is_sure:
             self.paths += [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant)
                            and isinstance(node.value, str) and PATH_LIKE.fullmatch(node.value)]
 
-    def values(self, node, depth=4):
+    def values(self, node, depth=10):
         """The texts that an expression can be, or [] if that is not known."""
         if not depth or node is None:
             return []
@@ -456,13 +601,20 @@ class Python:
             return self.joined([getattr(part, "value", None) for part in node.values], "", depth)
         if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Div)):
             return self.joined([node.left, node.right], "/" if isinstance(node.op, ast.Div) else "", depth)
-        if isinstance(node, ast.Call) and self.name(node.func).split(".")[-1] in ("Path", "PurePath", "join", "str"):
-            return self.joined(node.args, "/", depth) if node.args else []
+        if isinstance(node, ast.Call):
+            *module, name = self.name(node.func).split(".")
+            if module == ["tempfile"]:
+                return ["/tmp/new"]
+            if name in ("Path", "PurePath", "join", "str", "sorted", "list") or self.name(node.func) in ("glob.glob", "glob.iglob"):
+                return self.joined(node.args, "/", depth) if node.args else []
+            if name in ("glob", "rglob", "iterdir") and isinstance(node.func, ast.Attribute):
+                deep = ["**"] if name == "rglob" else []
+                return self.joined([node.func.value, *deep, *(node.args[:1] or ["*"])], "/", depth)
         return []
 
     def joined(self, nodes, link, depth):
         nodes = [ast.Constant(node) if isinstance(node, str) else node for node in nodes]
-        return [link.join(parts) for parts in itertools.product(*(self.values(node, depth - 1) for node in nodes))]
+        return [link.join(parts) for parts in itertools.islice(itertools.product(*(self.values(node, depth - 1) for node in nodes)), MOST)]
 
     def name(self, node):
         if isinstance(node, ast.Attribute):
@@ -487,16 +639,27 @@ class Python:
             return [call.func.value] if is_method else args[:1] or [keywords.get("file")]
         if name in FIRST:
             return args[:1]
-        if name in SECOND:
-            return args[1:2] or [keywords.get("dst")]
-        if name in MOVES:
-            return args[:2]
+        if name in SECOND or name in MOVES:
+            target = args[1:2] or [keywords.get("dst")]
+            self.placed += itertools.product(self.values(args[0]) if args else [], self.values(target[0]))
+            return target
         if attribute in ON_PATH and "." in name:
             return [call.func.value]
-        if attribute in ("rename", "replace") and len(args) == 1 and not keywords:
-            return [call.func.value, args[0]]
+        if attribute in ("rename", "replace") and len(args) == 1 and not keywords:   # of a path, or of a table of pandas
+            return [args[0]] if self.has_paths else [call.func.value, args[0]]
         if attribute in SAVES and "." in name:
             return args[:1] or [None]
+        return []
+
+    def gone(self, call):
+        """The expressions that name what a call removes or moves."""
+        name, args = self.name(call.func), call.args
+        attribute = name.split(".")[-1]
+        if name in GONE or name in MOVES:
+            return args[:1] or [None]
+        if attribute in ("unlink", "rmdir") and "." in name or (
+                attribute in ("rename", "replace") and self.has_paths and len(args) == 1 and not call.keywords and "." in name):
+            return [call.func.value]
         return []
 
     def runs(self, call):
@@ -512,8 +675,11 @@ class Python:
 
 class Walk:
     def __init__(self, folder, is_power):
-        self.folder, self.is_power, self.folders = folder, is_power, []
+        self.folder, self.is_lost, self.is_power, self.folders, self.pushed = folder, False, is_power, [], []
         self.names, self.paths, self.repositories = {}, [], []
+        self.taken, self.placed, self.unsure = [], [], []   # what goes; (source, where it is put); what goes and cannot be told
+        self.listed = {}   # what `find` or Get-ChildItem would list, looked for only if something is done to it
+        self.is_fed, self.until = False, time.monotonic() + SECONDS
 
     def script(self, source, is_power=None, depth=6):
         if not depth:
@@ -522,21 +688,28 @@ class Walk:
         self.is_power = is_power = outer if is_power is None else is_power
         for match in DOTNET.finditer(source) if is_power else ():
             method, path, other = match[1].lower(), match[3], match[5]
-            if re.match("write|append|create|delete|move|open(?!read|text)", method):
+            if re.match("delete|move", method):
+                self.take(path)
+            elif re.match("write|append|create|open(?!read|text)", method):
                 self.write(path)
             if re.match("copy|move|replace", method) and other:
                 self.write(other)
         reader = Reader(source, is_power)
         for inner in reader.inner:
-            before = self.folder
+            before = self.folder, self.is_lost
             self.script(inner, depth=depth - 1)
-            self.folder = before
+            self.folder, self.is_lost = before
         for command in reader.commands:
             if command == "(":
-                self.folders.append(self.folder)
+                self.folders.append((self.folder, self.is_lost))
             elif command == ")":
-                self.folder = self.folders.pop() if self.folders else self.folder
+                self.folder, self.is_lost = self.folders.pop() if self.folders else (self.folder, self.is_lost)
             else:
+                self.is_fed = command.is_fed
+                if not command.is_fed and not command.is_inner:   # a new pipeline: nothing has been listed for it
+                    for name in ("_", "{}"):
+                        self.names.pop(name, None)
+                        self.listed.pop(name, None)
                 for file in command.files:
                     self.write(file)
                 self.run(command.words, command.text, depth)
@@ -546,16 +719,21 @@ class Walk:
         """What a word can be once its variables are filled in, or [] if that is not known."""
         if UNKNOWN in word:
             return []
+        if self.is_power:
+            word = re.sub("(\x02_\x03)\\.\\w+", r"\1", word)   # $_.FullName
         parts = VARIABLE.split(word)
         options = [[part] if i % 2 == 0 else self.variable(part) for i, part in enumerate(parts)]
-        return ["".join(choice) for choice in itertools.islice(itertools.product(*options), 50)]
+        texts = map("".join, itertools.product(*options))
+        return list(itertools.islice(texts if self.is_power else itertools.chain.from_iterable(map(braces, texts)), MOST))
 
     def variable(self, name):
+        if name in self.listed:
+            self.names[name] = self.found(*self.listed.pop(name))
         if name in self.names:
             return [value for word in self.names[name] for value in ([] if f"\x02{name}\x03" in word else self.expand(word))]
         if name.lower() == "pwd":
             return [self.folder]
-        name = name[4:] if name.lower().startswith("env:") else "" if self.is_power or name == "_" else name
+        name = name[4:] if name.lower().startswith("env:") else "" if self.is_power or name in ("_", "{}") else name
         return [os.environ[name]] if name in os.environ else []
 
     def path(self, text):
@@ -565,14 +743,52 @@ class Walk:
             text += "/" if text.endswith(":") else ""
         return os.path.normpath(os.path.join(self.folder, text))
 
+    def places(self, word):
+        """The paths that a word names, those of its wildcards too."""
+        found = [self.path(text) for text in self.expand(word)
+                 if text and not NOWHERE.fullmatch(text) and not re.match(r"[^/\\]{2,}:", text)]   # host:path is elsewhere
+        try:
+            return list(dict.fromkeys(found + [path for wild in found if WILD.search(wild) for path in matches(wild, self.until, self.is_power)]))
+        except TooMuch:
+            self.unsure.append(word)
+            return found
+
     def write(self, word):
-        for text in self.expand(word):
-            if text and not NOWHERE.fullmatch(text) and not re.match(r"[^/\\]{2,}:", text):   # host:path is elsewhere
-                self.paths.append(self.path(text))
+        self.paths += self.places(word)
+
+    def is_told(self, word, depth=6):
+        """Whether all that a word can stand for is known."""
+        if UNKNOWN in word or not depth:
+            return False
+        return all(all(self.is_told(value, depth - 1) for value in self.names[name]) if name in self.names else bool(self.variable(name))
+                   for name in VARIABLE.findall(word))
+
+    def take(self, word):
+        """A word that names what a command removes, moves or empties."""
+        texts = self.expand(word)
+        if not texts or len(texts) == MOST or not self.is_told(word) or self.is_lost and not all(map(os.path.isabs, texts)):
+            self.unsure.append(word)
+        self.taken += self.places(word)
+        if VARIABLE.search(word):   # F="a b"; rm $F
+            self.taken += [path for text in texts if " " in text for part in text.split() for path in matches(self.path(part), self.until, self.is_power)]
+
+    def place(self, sources, target, is_content=False):
+        """A copy or a move: it writes its target or, if that is a folder, what goes into it."""
+        self.write(target)
+        for at in self.places(target):
+            for source in sources:
+                is_all = source.endswith("/.") or is_content
+                for path in self.places(source):
+                    self.placed.append((path, at if is_all or not os.path.isdir(at) else os.path.join(at, os.path.basename(path))))
 
     def run(self, words, text, depth):
         is_power, words = self.is_power, list(words)
         while words:
+            added = ADDED.fullmatch(words[0])
+            if added:
+                self.names[added[1]] = [word + added[2] for word in self.names.get(added[1], [UNKNOWN])]
+                words = words[1:]
+                continue
             assigned = ASSIGNED.fullmatch(words[0]) or is_power and re.fullmatch("\x02(\\w+)\x03=(.*)", words[0], re.S)
             if assigned:
                 self.names[assigned[1]] = [assigned[2]]
@@ -594,31 +810,38 @@ class Walk:
             return
         program = re.sub(r"\.exe$", "", re.split(r"[/\\]", (self.expand(words[0]) or [""])[0])[-1].lower())
         args = words[1:]
-        plain = [(self.expand(arg) or [arg])[0] for arg in args]
         self.ran(program, args, text)
         if program in ("cd", "pushd", "chdir", "set-location", "sl"):
-            targets = loose(plain)
-            if targets and UNKNOWN not in targets[0] and targets[0] != "-":
-                self.folder = self.path(targets[0])
+            targets = loose(args)
+            known = self.expand(targets[0]) if targets and targets[0] != "-" else []
+            if program == "pushd":
+                self.pushed.append((self.folder, self.is_lost))
+            if known:
+                self.is_lost = self.is_lost and not os.path.isabs(known[0])
+                self.folder = self.path(known[0])
+            elif targets:
+                self.is_lost = True
+        elif program == "popd":
+            self.folder, self.is_lost = self.pushed.pop() if self.pushed else (self.folder, self.is_lost)
         elif program in ("export", "declare", "local", "readonly"):
             self.names.update((found[1], [found[2]]) for found in map(ASSIGNED.fullmatch, args) if found)
         elif program == "git":
-            folder, change = git_change(plain)
-            if change:
-                self.repositories.append((self.path(folder) if folder else self.folder, f"git {change}"))
+            folder, sub, rest, is_change = git_change([(self.expand(arg) or [arg])[0] for arg in args])
+            if is_change:
+                self.git(self.path(folder) if folder else self.folder, sub, rest)
         elif program == "gh":
-            change = gh_change(plain)
+            change = gh_change([(self.expand(arg) or [arg])[0] for arg in args])
             if change:
                 self.repositories.append((self.folder, f"gh {change}"))
         elif re.fullmatch(r"python[\d.]*w?|py|pypy3?", program):
             self.python(args, text, depth)
         elif program in ("bash", "sh", "zsh", "dash", "ksh", "powershell", "pwsh", "cmd"):
-            at = next((i for i, arg in enumerate(args) if re.fullmatch(r"-[a-z]*c|-command|/[ck]", arg, re.I)), None)
+            at = next((i for i, arg in enumerate(args) if re.fullmatch(r"-[a-z]*c|-command|//?[ck]", arg, re.I)), None)
             is_inner_power = program in ("powershell", "pwsh", "cmd")
             script = text if at is None else " ".join(args[at + 1:] if is_inner_power else args[at + 1:at + 2])
             self.script(VARIABLE.sub(r"$\1", script), is_inner_power, depth - 1)
-        elif program in ("eval", "invoke-expression", "iex"):
-            self.script(VARIABLE.sub(r"$\1", " ".join(loose(args))), depth=depth - 1)
+        elif program in ("eval", "invoke-expression", "iex", "trap"):
+            self.script(VARIABLE.sub(r"$\1", " ".join(loose(args)[:1 if program == "trap" else None])), depth=depth - 1)
         elif program == "find":
             self.find(args, text, depth)
         elif program == "start-process" or program in ("saps", "start") and is_power:
@@ -631,24 +854,86 @@ class Walk:
             if at is None:
                 return
             inner = args[at:]
-            if program == "xargs":   # what it adds comes from another command: something in this folder
-                inner = [arg.replace("{}", ".") for arg in inner] if "{}" in inner else [*inner, "."]
+            if program == "xargs":   # what it adds comes from another command: what `find` found, or something in this folder
+                if "{}" not in self.listed:
+                    self.names["{}"] = ["."]
+                inner = [arg.replace("{}", FOUND) for arg in inner] if "{}" in inner else [*inner, FOUND]
             self.run(inner, text, depth)
         else:
-            if program in INLINE and any(re.fullmatch(r"-[a-z]*[eErp]|--eval|eval", arg) for arg in args) and INLINE_WRITES.search(" ".join(args)):
-                for _, quoted in re.findall(r"(['\"])(.*?)\1", " ".join(args)):
-                    if PATH_LIKE.fullmatch(quoted.lstrip("<>+ ")):   # open(F, ">file") of Perl
-                        self.write(quoted.lstrip("<>+ "))
-            writer = POWER.get(program) if is_power else UNIX.get(program)
-            for word in (writer or SHARED.get(program) or (lambda _: []))(args):
-                self.write(word)
+            code = " ".join(args)
+            if program in INLINE and any(re.fullmatch(r"-[a-z]*[eErp]|--eval|eval", arg) for arg in args):
+                is_written, is_taken, is_told = INLINE_WRITES.search(code), INLINE_TAKES.search(code), False
+                for _, quoted in re.findall(r"(['\"])(.*?)\1", code) if is_written or is_taken else ():
+                    quoted = quoted.lstrip("<>+ ")   # open(F, ">file") of Perl
+                    if PATH_LIKE.fullmatch(quoted):
+                        is_told = True
+                        self.write(quoted)
+                    if is_taken and quoted and any(map(os.path.lexists, self.places(quoted))):
+                        is_told = True
+                        self.take(quoted)
+                if not is_told and INLINE_FILES.search(code):
+                    self.unsure.append(f"an inline program of {program}")
+            self.files(program, args, is_power)
+
+    def files(self, program, args, is_power):
+        """What a program that is no shell nor wrapper writes, copies, moves and removes."""
+        def of(own, shared=None):
+            return own.get(program) or (shared or {}).get(program)
+        writes, takes, places = (of(POWER, SHARED), of(POWER_TAKES), of(POWER_PLACES, SHARED_PLACES)) if is_power else (
+            of(UNIX, SHARED), of(UNIX_TAKES), of(UNIX_PLACES, SHARED_PLACES))
+        for word in writes(args) if writes else ():
+            self.write(word)
+        taken = takes(args) if takes else purged(args) if program == "robocopy" else []
+        sources, target = places(args) if places else ([], None)
+        if is_power and self.is_fed and program in REMOVERS | set(POWER_PLACES) and is_piped(args):   # Get-ChildItem x | Remove-Item
+            sources = ["\x02_\x03"]
+            taken = sources if takes else []
+        for word in taken:
+            self.take(word)
+        if target:
+            self.place(sources, target, program in SHARED_PLACES or program == "rsync" and all(source.endswith("/") for source in sources))
+        if is_power and program in LISTERS:
+            named, _ = parameters(args)
+            paths = cmdlet(*PATHS)(args) or ["."]
+            only = [value for name, value in named.items() if name in ("filter", "include", "fi", "in")]
+            if not only and program not in ("get-item", "gi"):   # what is in a folder, and not the folder
+                paths = [f"{path}/*" if any(map(os.path.isdir, self.places(path))) else path for path in paths]
+            self.listed["_"] = paths, only[0].split(",") if only else []
+
+    def git(self, folder, sub, args):
+        self.repositories.append((folder, f"git {sub}"))
+        paths, is_whole = git_takes(sub, args)
+        before, self.folder = self.folder, folder
+        if is_whole:
+            up = folder
+            while not os.path.lexists(os.path.join(up, ".git")) and os.path.dirname(up) != up:
+                up = os.path.dirname(up)
+            self.taken.append(up if os.path.dirname(up) != up else folder)
+        for word in paths:   # of `checkout`, a branch is no file; what is gone already is not removed
+            self.taken += [path for path in self.places(word) if os.path.lexists(path)]
+        if sub == "mv" and paths:
+            self.place(paths, loose(args)[-1])
+        self.folder = before
+
+    def found(self, starts, names):
+        """What `find` finds under some folders by these names, or the folders themselves if it is not known by which."""
+        if not names:
+            return starts
+        names = [text for name in names for text in self.expand(name) or ["*"]]
+        found = [f"{start}/{name}" for start in starts for name in names]   # there may be none yet
+        try:
+            return found + [path for start in starts for at in self.places(start) for path in entries(at, self.until)
+                            if any(fnmatch.fnmatch(os.path.basename(path).lower(), name.lower()) for name in names)]
+        except TooMuch:
+            return starts
 
     def ran(self, program, args, text):
         """Called with each program found, what it is given and what it is fed: closed.py looks there at what is read."""
 
     def is_known(self, word):
         name = re.sub(r"\.exe$", "", re.split(r"[/\\]", word)[-1].lower())
-        return name in (POWER if self.is_power else UNIX) or name in SHARED or name in OTHERS or bool(re.fullmatch(r"python[\d.]*|py", name))
+        known = (POWER, POWER_TAKES, POWER_PLACES) if self.is_power else (UNIX, UNIX_TAKES, UNIX_PLACES)
+        return any(name in table for table in (*known, SHARED, SHARED_PLACES, OTHERS)) or bool(re.fullmatch(r"python[\d.]*|py", name))
 
     def python(self, args, text, depth):
         code = args[args.index("-c") + 1] if "-c" in args[:-1] else text if "-" in args or not loose(args) else ""
@@ -657,6 +942,11 @@ class Walk:
         self.folder = self.path(program.folder) if program.folder else before
         for path in program.paths:
             self.write(path)
+        for path in program.taken:
+            self.take(path)
+        for source, target in program.placed:
+            self.place([source], target)
+        self.unsure += ["an inline Python program"] if program.is_unsure else []
         for script in program.scripts:
             if isinstance(script, str):
                 self.script(script, depth=depth - 1)
@@ -666,22 +956,36 @@ class Walk:
 
     def find(self, args, text, depth):
         starts = list(itertools.takewhile(lambda arg: not re.match(r"[-(!]", arg), args)) or ["."]
+        self.listed["{}"] = starts, sought(args)
         if "-delete" in args:
-            for start in starts:
-                self.write(start)
+            self.take(FOUND)
         for i, arg in enumerate(args):
             if arg in ("-exec", "-execdir", "-ok", "-okdir"):
                 inner = list(itertools.takewhile(lambda word: word not in (";", "+"), args[i + 1:]))
-                for start in starts:
-                    self.run([word.replace("{}", start) for word in inner], text, depth - 1)
+                self.run([word.replace("{}", FOUND) for word in inner], text, depth - 1)
 
 
-WRAPPERS = {"command", "builtin", "exec", "env", "nohup", "timeout", "nice", "stdbuf", "setsid", "sudo", "xargs", "uv", "time"}
+def sought(args):
+    """The names that `find` looks for, or [] if it may find others: each side of an -o has to give one."""
+    sides, is_not = [[]], False
+    for arg, value in zip(args, [*args[1:], ""]):
+        if is_not and arg == "(":
+            return []
+        if arg in ("-o", "-or", ","):
+            sides.append([])
+        elif arg in ("-name", "-iname") and not is_not:
+            sides[-1].append(value)
+        is_not = arg in ("!", "-not")
+    return [names[0] for names in sides] if all(sides) else []
+
+
+WRAPPERS = {"npx", "busybox", "doas", "command", "builtin", "exec", "env", "nohup", "timeout", "nice", "stdbuf", "setsid", "sudo", "xargs", "uv", "time"}
 OTHERS = WRAPPERS | {"git", "gh", "bash", "sh", "zsh", "cmd", "powershell", "pwsh", "eval", "node", "find"}
 
 
 def changes(command, folder, is_power=False):
-    """(paths that the command would write, [(folder of a repository, what would change it)])."""
+    """What a command would do, as a Walk: its `paths`, `taken`, `placed` and `unsure`, and its `repositories`, each one a folder
+    and what would change it."""
     walk = Walk(os.path.normpath(folder), is_power)
     walk.script(command)
-    return walk.paths, walk.repositories
+    return walk

@@ -10,4 +10,6 @@ Your files, besides the tasks:
 - `{{folder}}/decisions.md`: what the user decided.
 - `{{folder}}/rules.md`: what every worker follows. When the same mistake comes twice, a line there is worth more than a third correction.
 
+What each role may write, yours too, is for the user to decide: it changes with the skill `prepare`, after their yes.
+
 With the user: the result first, in plain words, without the names or numbers of the tasks. What they must decide goes at the end, one question at a time.

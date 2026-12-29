@@ -4,7 +4,7 @@ const LIMIT = { state: 'STATE.md', clearAt: 1000, cancelSeconds: 5 }
 
 // A session whose hooks here stand for the engine. `settings: null` is a
 // project without the plugin's settings file.
-function world(on: any, { settings = LIMIT as unknown, tokens = 5000 } = {}) {
+function world(on: any, { settings = LIMIT as unknown, tokens = 5000, saves = 'STATE.md' as string | null } = {}) {
   const clock = mock.clock(on)
   const w = {
     name: '', // the plugin's, from its manifest
@@ -15,6 +15,10 @@ function world(on: any, { settings = LIMIT as unknown, tokens = 5000 } = {}) {
     prompts: [] as string[],
     toasts: [] as string[],
     startSays: '', // what the start hook of this plugin answers, after its name
+    saving: '', // what the hook of PreToolUse has noted, as write.py does: the call that writes the state of this session, and that state
+    saves, // the state that this session saves, by its role; null, none
+    looked: [] as string[], // the files whose date it asked for
+    others: false, // another session writes the state while this one makes its call
   }
   on('plugin.register', (_: any, e: any, next: any) => {
     w.name = e.name
@@ -23,12 +27,18 @@ function world(on: any, { settings = LIMIT as unknown, tokens = 5000 } = {}) {
   on('session.root', () => ({ value: '/project' }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: w.tokens, window: 200000 }, rateLimits: [] } }))
   on('session.info', () => ({ value: { transcriptPath: '', state: { status: 'idle' } } }))
+  on('session.id', () => ({ value: 'session-1' }))
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_DATA: '/data' } }))
   on('fs.read', (_: any, e: any) => {
     const path = e.path.replaceAll('\\', '/')
+    if (path.endsWith('/data/sessions/session-1/saving')) return w.saving ? { value: w.saving } : { deny: 'ENOENT' }
     if (settings === null || !path.endsWith(`/project/.claude/${w.name}.json`)) return { deny: 'ENOENT' }
     return { value: typeof settings === 'string' ? settings : JSON.stringify(settings) }
   })
-  on('fs.stat', () => ({ value: { kind: 'file', size: 10, mtimeMs: w.version, isLink: false } }))
+  on('fs.stat', (_: any, e: any) => {
+    w.looked.push(e.path)
+    return { value: { kind: 'file', size: 10, mtimeMs: w.version, isLink: false } }
+  })
   on('ui.toast', (_: any, e: any) => {
     w.toasts.push(e.text)
     return { value: undefined }
@@ -47,7 +57,9 @@ function world(on: any, { settings = LIMIT as unknown, tokens = 5000 } = {}) {
   on('classic.SessionStart', () => ({ additionalContext: [`${w.name}: ${w.startSays}`] }))
   on('tool.call', (_: any, e: any) => {
     const target = e.file_path ?? e.command
-    if (e.tool !== 'Read' && /\/project\/(STATE|states\/research)\.md$/.test(target)) w.version += 1
+    const written = e.tool !== 'Read' && /\/project\/(STATE\.md|states\/research\.md)$/.exec(target)?.[1]
+    if (written || w.others) w.version += 1
+    if (written && written === w.saves && !e.agentId) w.saving = `${e.tool_use_id} ${written}`
     return { result: {} }
   })
   return w
@@ -95,6 +107,12 @@ test('uses 200,000 tokens and 10 seconds when the settings name neither', async 
   expect(w.calls).toEqual(['clear'])
 })
 
+const ROLES = {
+  ...LIMIT,
+  lead: 'lead',
+  roles: { lead: { writes: ['**'] }, research: { writes: ['notes/**'], state: 'states/research.md' } },
+}
+
 const REFUSALS: [string, Parameters<typeof world>[1], Turn][] = [
   ['the project has no settings file', { settings: null }, {}],
   ['the settings file is not JSON', { settings: '{ state' }, {}],
@@ -105,6 +123,8 @@ const REFUSALS: [string, Parameters<typeof world>[1], Turn][] = [
   ['the turn saved a file of the same name elsewhere', {}, { call: write('/project/old/STATE.md') }],
   ['the turn only read the state', {}, { call: { tool: 'Read', file_path: '/project/STATE.md' } }],
   ['a subagent wrote the state', {}, { agentId: 'a1' }],
+  ['a session without a role wrote the state', { settings: ROLES, saves: null }, {}],
+  ['the session that directs wrote the state of another role', { settings: ROLES }, { call: write('/project/states/research.md') }],
   ['a command is running', {}, { running: [{ id: 'b1', type: 'shell', status: 'running', description: 'sleep' }] }],
   ['a subagent is running', {}, { running: [{ id: 'a1', type: 'subagent', status: 'running', description: 'look' }] }],
   ['the user interrupted the turn', {}, { reason: 'aborted' }],
@@ -121,11 +141,40 @@ for (const [why, setup, turn] of REFUSALS) {
   })
 }
 
+test('does not clear a session that only reads the state while another one writes it', async ($, on) => {
+  const w = world(on)
+  w.others = true
+  await playTurn($, { call: { tool: 'Read', file_path: '/project/STATE.md' } })
+  await w.clock.advance(60_000)
+  expect(w.calls).toEqual([])
+})
+
+test('nor one that saved it in an earlier turn', async ($, on) => {
+  const w = world(on, { tokens: 500 })
+  await playTurn($)
+  w.tokens = 5000
+  w.others = true
+  await playTurn($, { call: { tool: 'Read', file_path: '/project/STATE.md' }, id: 't2' })
+  await w.clock.advance(60_000)
+  expect(w.calls).toEqual([])
+})
+
 test('says that the settings file is not valid', async ($, on) => {
   const w = world(on, { settings: '{ state' })
   await playTurn($)
   expect(w.toasts[0]).toContain('not valid')
 })
+
+for (const state of ['../STATE.md', 'work/../../STATE.md', '/STATE.md', 'C:/STATE.md', '\\\\host\\share\\STATE.md']) {
+  test(`does not look at a state outside the project: ${state}`, async ($, on) => {
+    const w = world(on, { settings: { ...LIMIT, state }, saves: state })
+    await playTurn($, { call: write(state) })
+    await w.clock.advance(60_000)
+    expect(w.looked).toEqual([])
+    expect(w.calls).toEqual([])
+    expect(w.toasts[0]).toContain('not valid')
+  })
+}
 
 test('says it once in a session, not in every turn', async ($, on) => {
   const w = world(on, { settings: { clearAt: 1000 } })
@@ -143,8 +192,7 @@ test('is silent when the start hook has already said it', async ($, on) => {
 })
 
 test('a role with a state file of its own is cleared and goes on from that file', async ($, on) => {
-  const roles = { lead: { writes: ['**'] }, research: { writes: ['notes/**'], state: 'states/research.md' } }
-  const w = world(on, { settings: { ...LIMIT, lead: 'lead', roles } })
+  const w = world(on, { settings: ROLES, saves: 'states/research.md' })
   await playTurn($, { call: write('/project/states/research.md') })
   await w.clock.advance(5000)
   expect(w.calls).toEqual(['clear'])

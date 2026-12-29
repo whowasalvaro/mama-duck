@@ -27,9 +27,9 @@ You propose the roles, the user decides. Until then, write nothing. Speak the la
    python3 "${CLAUDE_SKILL_DIR}/scripts/look.py" "${CLAUDE_PROJECT_DIR}"
    ```
 
-   It names the files that say what the project is and how it is checked. Open those, and the first lines of a file or two in each part whose name does not tell: about ten in all. What may hold secrets stays closed: its name is enough. Never repeat a key or password that you see.
+   Open the files that it names as saying what the project is and how it is checked, and the first lines of one or two in each part whose name does not tell: about ten in all. What may hold secrets stays closed: its name is enough. Never repeat a key or password that you see.
 
-2. **Is it enough?** You must know what the project is for and what work is coming. If neither the files nor the user say it, say what you found and ask for the rest: three questions at most, in one message. Name no roles, not even as examples, and end the turn. With the answer, step 3.
+2. **Is it enough?** You must know what the project is for and what work is coming. If neither the files nor the user say it, say what you found and ask the rest: at most three questions, in one message. Name no roles, not even as examples, and end the turn. With the answer, step 3.
 
 3. **Propose**, in one message:
    - `lead`, always: it directs, writing only in `work/`. Then the fewest roles for the work, often two or three. Each has work of its own, shown by the project's files or the user's words; none repeats another, and checking is for `lead`.
@@ -42,7 +42,7 @@ You propose the roles, the user decides. Until then, write nothing. Speak the la
 
    End the turn.
 
-4. **Take their answer.** What they drop stays out, what they rename keeps its work. Ask only if you cannot tell what an added role writes. Then step 5 once, without `--try`: from here each run of the script needs their approval.
+4. **Take their answer.** What they drop stays out, what they rename keeps its work. Ask only if you cannot tell what an added role writes. Step 5 once, without `--try`: from here each run of the script needs their approval.
 
 5. **Create them:**
 
@@ -61,16 +61,19 @@ You propose the roles, the user decides. Until then, write nothing. Speak the la
 
 ## A project that is already prepared
 
-Run `prepare.py` with the project's folder alone. It checks the settings and adds the missing files. If they are not valid, show the user the fault, and mend it once they agree. Propose other roles only if they ask: then steps 1 to 3, and «A new role» for each accepted.
+`prepare.py` with the project's folder alone checks the settings and adds the missing files. If they are not valid, show the fault, and mend it once they agree. Propose other roles only if they ask: steps 1 to 3, then the next section.
 
-## A new role
+## Add or change a role
 
-1. Agree with the user on its name and what it may write. Its report goes in its task file, so it needs the folder of the tasks too: say so when you give them the settings.
-2. Add it under `roles` in the settings file, with `writes`, and with `model` if it is not to run on the user's own:
+Only the script writes the settings, and only what the user accepted in this chat. Without that yes never widen a role, least of all your own. If they are away, it waits.
 
-   ```json
-   "design": { "model": "sonnet", "writes": ["styles/**", "work/tasks/*.md"] }
+1. Say what the role is for and what it may write, and end your turn. A request for just that is their yes.
+2. Run the script with what changes; the rest stays:
+
+   ```bash
+   python3 "${CLAUDE_SKILL_DIR}/scripts/prepare.py" "${CLAUDE_PROJECT_DIR}" --role "design: styles/**" --does "design: <its instructions>" --model design=sonnet
    ```
 
-3. Write its instructions in the folder of the roles, shaped like the others. Name there what the project has for that work, such as a check or a guide, and the files it may write but must leave as they are.
-4. Run the script again.
+   `--role` gives all that the role may write, old and new; `--commits`, all who commit; `--does`, as in step 5. Bring the file of a changed role up to date yourself.
+
+To paste it instead, under `roles`: `"design": { "model": "sonnet", "writes": ["styles/**", "work/tasks/*.md"] }`.

@@ -4,13 +4,15 @@
 // A project opts in with .claude/<name of this plugin>.json; settings.schema.json
 // says what it holds. This module uses `state`, the file that says where the work
 // stands, and the `state` that a role may have of its own; `clearAt` and
-// `cancelSeconds`. Without the file it does nothing.
+// `cancelSeconds`. Without the file it does nothing. A session without a role, or
+// whose role may not write the state, is never cleared: write.py knows it.
 //
 // It also tells the hook of UserPromptSubmit, in `from_user`, whether the user
 // wrote the message: only a module hears that, and a plugin has only one.
 
 const CLEAR_AT = 200_000 // tokens in the context
 const CANCEL_SECONDS = 10
+const OUTSIDE = /^([a-z]:|[\\/])|(^|[\\/])\.\.([\\/]|$)/i // a path that is not from the root
 const USERS = ['composer', 'bridge', 'slack-ping', 'sdk'] // the terminal, the phone, Slack, the desktop app or `claude -p`
 
 let turn = null // the main loop's turn: its id, the project, the state it saved
@@ -37,7 +39,7 @@ async function readProject($) {
   }
   const { state, roles, clearAt = CLEAR_AT, cancelSeconds = CANCEL_SECONDS } = settings ?? {}
   const files = [state, ...Object.values(roles ?? {}).map(role => role?.state ?? state)]
-  const isValid = files.every(file => typeof file === 'string' && file.trim())
+  const isValid = files.every(file => typeof file === 'string' && file.trim() && !OUTSIDE.test(file))
   if (!isValid || !(clearAt > 0) || !(cancelSeconds >= 0)) {
     if (!isFaultTold) $.ui.toast(`${$.plugin.name}: its settings file is not valid, so nothing will be cleared.`)
     isFaultTold = true
@@ -45,7 +47,7 @@ async function readProject($) {
   }
   const states = [...new Set(files)].map(file => ({
     file,
-    path: /^([a-z]:)?[\\/]/i.test(file) ? file : `${root}/${file}`,
+    path: `${root}/${file}`,
     fileName: file.split(/[\\/]/).pop(),
   }))
   return { states, clearAt, cancelSeconds }
@@ -57,6 +59,18 @@ async function stamp($, path) {
     return `${mtimeMs}:${size}`
   } catch {
     return 'missing'
+  }
+}
+
+// Whether the hook of PreToolUse has noted this call as one that writes the
+// state that this session saves. It knows the role and reads shell commands.
+async function isSaving($, call, file) {
+  try {
+    const [session, env] = [await $.session.id(), await $.process.hookEnv()]
+    const folder = session.replace(/[^\w-]/g, '')
+    return (await $.fs.read(`${env.CLAUDE_PLUGIN_DATA}/sessions/${folder}/saving`)) === `${call} ${file}`
+  } catch {
+    return false // no call of this session has saved it yet
   }
 }
 
@@ -131,8 +145,8 @@ export function register(on) {
     return next(e)
   })
 
-  // Only a call of this session that names a state file and changes it counts as
-  // saving: another session may write the same file while this one works.
+  // Only a call of this session that writes its state, and after which the file
+  // is another, counts as saving: another session may write it meanwhile.
   on('tool.call', async ($, e, next) => {
     const current = turn
     if (!current?.project || e.agentId !== undefined) return next(e)
@@ -143,7 +157,7 @@ export function register(on) {
     for (const { path } of named) before.push(await stamp($, path))
     const result = await next(e)
     for (const [i, { file, path }] of named.entries()) {
-      if ((await stamp($, path)) !== before[i]) current.saved = file
+      if ((await stamp($, path)) !== before[i] && (await isSaving($, e.tool_use_id, file))) current.saved = file
     }
     return result
   })

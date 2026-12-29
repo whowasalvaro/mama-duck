@@ -6,14 +6,15 @@ cleared. So a first message that opens with the line `Role: <role>` names it too
 the session, which outlives a clear. This hook runs on each message as well: a session that learns its role late still gets it. A
 session where the user runs the skill `direct` or `ooo` by its name, with no role yet, is the one that directs the work. There,
 this hook also gives and ends the order to work while the user is away.
+
+The user takes the role off with the message `Role: none`. The title that gave it counts no more, until another one gives a role.
 """
 import json
 import os
 import re
-import sys
 
 from away import REMINDERS, change_order, without_order
-from common import PLUGIN, lasting, run
+from common import NONE, PLUGIN, lasting, run
 
 ROOM = 9_500   # Claude Code cuts what a hook adds at 10,000 characters
 FROM_SESSION = "<cross-session-message"
@@ -52,6 +53,8 @@ def fitted(text, room, file):
 
 
 def content(project, file):
+    if project.strays(file):   # a link of its own, in a folder that is inside
+        return None
     try:
         with open(os.path.join(project.root, file), encoding="utf-8-sig", errors="replace") as opened:
             return opened.read().strip()
@@ -87,11 +90,12 @@ def briefing(project, role):
             duty = content(project, duty_file)
             about.append(f"Its instructions are in {duty_file}{', below' if duty else ', which does not exist yet'}.")
     elif project.roles:
-        about.append(f"This session has none of the project's roles ({', '.join(project.roles)}): the user directs it.")
+        about.append(f"This session has none of the project's roles ({', '.join(project.roles)}): the user directs it, and no hook limits "
+                     "where it writes.")
     if "tasks" in folders:
         about.append(f"The task files are in {folders['tasks']}.")
     if role in (None, project.lead) and project.roles:
-        about.append("A role is added or changed with the skill `prepare`.")
+        about.append("A role is added or changed, this session's own too, only with the skill `prepare` and once the user has accepted it.")
     if "language" in settings:
         about.append(f"Replies to the user are in {settings['language']}.")
 
@@ -112,21 +116,45 @@ def briefing(project, role):
     return "\n\n".join(parts)
 
 
+def answer_to(name, project, role, more=None, title=None):
+    """What the hook gives back: what the session is told and, if it is to change, its title."""
+    told = {"hookEventName": name, "additionalContext": "\n\n".join(filter(None, (briefing(project, role), more)))}
+    return {"hookSpecificOutput": {**told, **({"sessionTitle": title} if title else {})}}
+
+
+def take_off(project, notes, kept, title):
+    """The user takes the role off this session. If it directed the work, the workers have nobody to write to."""
+    address = lead_address(project)
+    if notes.lead.exists() and json.loads(notes.lead.read_text("utf-8")) == address:
+        notes.lead.unlink()
+    for held in (notes, kept):
+        held.drop("role")
+        held.drop("owes")
+        held.write("no role", title or "")
+    return answer_to("UserPromptSubmit", project, None, f"The user has just taken its role off this session, with the message `Role: {NONE}`.", f"no role: {title or 'session'}")
+
+
+def lead_address(project):
+    """Where the others write to this session, if it directs the work."""
+    socket = os.environ.get("CLAUDE_CODE_MESSAGING_SOCKET")
+    return {"address": f"uds:{socket}" if socket else project.lead, "host": os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")}
+
+
 def act(event, project, notes):
     name, prompt, title = event["hook_event_name"], event.get("prompt", ""), event.get("session_title")
     is_start = name == "SessionStart"
-    if is_start:
-        notes.python.parent.mkdir(parents=True, exist_ok=True)
-        notes.python.write_text(sys.executable, "utf-8")
     kept, source = lasting(project, notes), event.get("source")
     if NO_TASK.search(written(prompt)):
         kept.drop("owes")
     elif FROM_SESSION in prompt[:200] or is_start and source != "compact" and (source != "clear" or kept is notes):
         kept.write("owes")   # a task comes: the session that directs the work will want to know how it ends
 
-    told, titled = notes.read("role"), role_titled(project, title)
+    asked = role_named(project, prompt)
+    if asked and asked.lower() == NONE and event.get("from_user", True) and FROM_SESSION not in prompt[:200]:
+        return take_off(project, notes, kept, title)
+    told, titled = notes.read("role"), None if title and title == kept.read("no role") else role_titled(project, title)
     known = told or (None if title else kept.read("role"))
-    role = next((r for r in (titled, known, role_named(project, prompt)) if r in project.roles), None)
+    role = next((r for r in (titled, known, asked) if r in project.roles), None)
     order = change_order(event, project, project.state_of(role) or project.settings["state"]) if (
         role and role == project.lead and not is_start) else None
     if not is_start and role in (told, None):
@@ -134,15 +162,11 @@ def act(event, project, notes):
     if role:
         notes.write("role", role)
         kept.write("role", role)
+        kept.drop("no role")
     if role and role == project.lead:
-        socket = os.environ.get("CLAUDE_CODE_MESSAGING_SOCKET")
         notes.lead.parent.mkdir(parents=True, exist_ok=True)
-        host = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")
-        notes.lead.write_text(json.dumps({"address": f"uds:{socket}" if socket else role, "host": host}), "utf-8")
-    answer = {"hookEventName": name, "additionalContext": "\n\n".join(filter(None, (briefing(project, role), order)))}
-    if role and role != titled:
-        answer["sessionTitle"] = role   # so that the role outlives a clear
-    return {"hookSpecificOutput": answer}
+        notes.lead.write_text(json.dumps(lead_address(project)), "utf-8")
+    return answer_to(name, project, role, order, role if role != titled else None)   # the title, so that the role outlives a clear
 
 
 if __name__ == "__main__":

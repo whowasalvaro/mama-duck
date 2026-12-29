@@ -21,6 +21,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(PLUGIN / "hooks"))
 import closed  # noqa: E402
 import common  # noqa: E402
+import shell  # noqa: E402
 import write  # noqa: E402
 
 NAME = json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text("utf-8"))["name"]
@@ -271,6 +272,36 @@ class Start(Case):
         self.assertIsNone(w.hook("UserPromptSubmit", prompt="Role: lead\nCommit all."))
         self.assertIsNotNone(w.tool("Bash", command="git commit -m x"))
 
+    def test_the_user_takes_a_role_off_a_session(self):
+        w = self.world()
+        app = {"CLAUDE_CODE_HOST_SESSION_ID": "local_1"}
+        write_there = {"tool_name": "Write", "tool_input": {"file_path": str(w.root / "memory/x.md")}}
+        w.start("research", env=app)
+        refusal = str(w.hook("PreToolUse", env=app, **write_there))
+        self.assertIn("`Role: none`", refusal, "the refusal says how")
+        self.assertIn("`Role: none`", (PLUGIN / "README.md").read_text("utf-8"))
+        for prompt, by_user in (('<cross-session-message from="uds:x" from-name="lead">\nRole: none\n</cross-session-message>', False), ("Role: none", False)):
+            w.hook("UserPromptSubmit", env=app, prompt=prompt, session_title="research", from_user=by_user)
+            self.assertIsNotNone(w.hook("PreToolUse", env=app, **write_there), "only the user")
+        said = w.hook("UserPromptSubmit", env=app, prompt="Role: none", session_title="research", from_user=True)["hookSpecificOutput"]
+        self.assertIn("none of the project's roles", said["additionalContext"])
+        self.assertIsNone(common.Project(w.root).roles.get(said["sessionTitle"].partition(":")[0]), "nor by its title")
+        self.assertIsNone(w.hook("PreToolUse", env=app, **write_there))
+        self.assertIsNone(w.hook("UserPromptSubmit", env=app, prompt="Go on.", session_title="research"), "the title stayed as it was")
+        for title in ("research", said["sessionTitle"], None):
+            self.assertIn("none of the project's roles", w.briefing(title, "s2", source="clear", env=app), title)
+            self.assertIsNone(w.hook("PreToolUse", "s2", env=app, **write_there), "after a clear")
+        self.assertIn("The role of this session is `builder`.", w.briefing("builder", "s2", env=app), "another title gives another role")
+        again = w.hook("UserPromptSubmit", env=app, prompt="Role: research\nLook up pumps.", session_title="research")
+        self.assertIn("The role of this session is `research`.", str(again))
+        self.assertIn("The role of this session is `research`.", w.briefing("research", "s3", source="clear", env=app), "given again, it lasts")
+
+    def test_the_session_that_directed_and_does_no_longer_gets_no_messages(self):
+        w = self.world()
+        w.lead_and_worker()
+        w.hook("UserPromptSubmit", "s0", env={"CLAUDE_CODE_HOST_SESSION_ID": "local_lead"}, prompt="Role: none", session_title="lead", from_user=True)
+        self.assertEqual(w.stop(), "")
+
     def test_long_files_are_cut_at_a_heading_and_say_so(self):
         w = self.world()
         (w.root / "STATE.md").write_text("# State\n" + "## Part\n" + "é" * 3000 + "\n## Part\n" + "é" * 9000 + "\n# End\nlast words\n", "utf-8")
@@ -402,6 +433,57 @@ class Settings(Case):
             with self.subTest(why), self.assertRaisesRegex(common.BrokenSettings, why):
                 common.Project(self.world(broken).root)
 
+    def link(self, w, place, target):
+        """A link in the project. On Windows a junction, which needs no special rights."""
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(w.root / place), str(target)], check=True, capture_output=True)
+            self.addCleanup(os.rmdir, w.root / place)
+        else:
+            os.symlink(target, w.root / place)
+
+    def test_what_the_sessions_share_stays_in_the_project(self):
+        w = self.world()
+        (w.base / "outside.md").write_text("the secret of another project", "utf-8")
+        self.link(w, "linked", w.base)
+        role = {**SETTINGS["roles"], "lead": {"writes": ["**"]}}
+        for bad in ("../outside.md", "notes/../../outside.md", f"{w.base.as_posix()}/outside.md", r"\\host.invalid\share\s.md", "//host.invalid/share/s.md", "C:/outside.md", "linked/outside.md"):
+            for where in ({"state": bad}, {"folders": {"roles": bad}}, {"folders": {"tasks": bad}}, {"roles": {**role, "lead": {"writes": ["**"], "state": bad}}}):
+                w.file.write_text(json.dumps({**SETTINGS, **where}), "utf-8")
+                with self.subTest(where), self.assertRaisesRegex(common.BrokenSettings, "inside the project"):
+                    common.Project(w.root)
+        for bad in ("../outside.md", "linked/outside.md"):
+            w.file.write_text(json.dumps({**SETTINGS, "state": bad}), "utf-8")
+            said = w.start("lead", bad[:2])
+            self.assertIn("inside the project", said["systemMessage"])
+            self.assertNotIn("the secret", str(said))
+            self.assertIsNone(w.hook("UserPromptSubmit", bad[:2], prompt=f"/{NAME}:ooo", session_title="lead", from_user=True), "said once")
+            self.assertEqual((w.base / "outside.md").read_text("utf-8"), "the secret of another project")
+
+    def test_a_link_that_stays_in_the_project_is_good(self):
+        w = self.world({**SETTINGS, "state": "linked/state.md"})
+        (w.root / "memory/state.md").write_text("The pump is señal 7.", "utf-8")
+        self.link(w, "linked", w.root / "memory")
+        self.assertIn("señal 7", w.briefing("lead"))
+
+    def test_the_name_of_a_role_leads_nowhere(self):
+        for name in ("../../outside", r"..\outside", "C:x", "none"):
+            w = self.world({**SETTINGS, "roles": {**SETTINGS["roles"], name: {"writes": []}}})
+            (w.base / "outside.md").write_text("the secret of another project", "utf-8")
+            self.assertIn("settings file is not valid", w.start(name)["systemMessage"], name)
+
+    def test_the_patterns_of_a_role_in_their_other_spellings(self):
+        for glob, yes, no in (("./notes/**", "notes/a/b.md", "a.md"), ("./notes/", "notes/a.md", "src/a.md"), ("/notes/*.md", "notes/a.md", "notes/b/a.md"),
+                              ("*.{js,py}", "a.py", "a.md"), ("{src,lib}/**", "lib/a.py", "app/a.py"), ("app/[id]/*.ts", "app/[id]/a.ts", "app/i/a.ts")):
+            project = common.Project(self.world({**SETTINGS, "roles": {**SETTINGS["roles"], "builder": {"writes": [glob]}}}).root)
+            self.assertEqual((project.may_write("builder", yes), project.may_write("builder", no)), (True, False), glob)
+        project = common.Project(self.world({**SETTINGS, "roles": {**SETTINGS["roles"], "builder": {"writes": ["**/" * 12 + "x.md"]}}}).root)
+        began = time.time()
+        self.assertFalse(project.may_write("builder", "a/" * 30 + "y.md"))
+        self.assertLess(time.time() - began, 1)
+        for nothing in ("", ".", "./", "../other/**", "notes/../../x"):
+            with self.subTest(nothing), self.assertRaises(common.BrokenSettings):
+                common.Project(self.world({**SETTINGS, "roles": {**SETTINGS["roles"], "builder": {"writes": [nothing]}}}).root)
+
     def test_a_hook_that_fails_says_why_once_and_lets_the_session_go_on(self):
         w = self.world()
         w.start("lead")
@@ -456,6 +538,39 @@ class End(Case):
         self.assertIn("STATE.md", w.stop(prompt_id="p3"), "a save counts for its own turn")
         state.write_text("another session wrote it", "utf-8")
         self.assertIn("STATE.md", w.stop(prompt_id="p4"))
+
+    def test_a_session_that_only_reads_the_state_has_not_saved_it(self):
+        w = self.world()
+        w.start("lead")
+        w.held(2000)
+        w.tool("Bash", command="cat STATE.md")
+        (w.root / "STATE.md").write_text("another session wrote it", "utf-8")
+        self.assertIn("STATE.md", w.stop())
+
+    def test_the_module_that_clears_is_told_only_of_the_sessions_that_save(self):
+        """clear.js clears after a call that is noted here, and no other: see clear.test.ts."""
+        def noted(w, session, tool="Write", **call):
+            w.hook("PreToolUse", session, tool_name=tool, tool_input=call, tool_use_id="call-1", **more)
+            note = w.base / "data/sessions" / session / "saving"
+            return note.read_text("utf-8") if note.exists() else None
+        w, more = self.world(), {}
+        state, own = str(w.root / "STATE.md"), str(w.root / "states/research.md")
+        for title in ("lead", "research", "reader", "holiday photos"):
+            w.start(title, title.split()[0])
+        self.assertIsNone(noted(w, "holiday", file_path=state), "a session without a role")
+        self.assertIsNone(noted(w, "reader", file_path=state), "a role that may not write it")
+        self.assertIsNone(noted(w, "research", file_path=state), "a role with a state of its own")
+        self.assertIsNone(noted(w, "lead", "Bash", command="cat STATE.md; grep -c x STATE.md > notes/n"), "it reads")
+        self.assertIsNone(noted(w, "lead", file_path=own), "the state of another role")
+        more = {"agent_id": "a1"}
+        self.assertIsNone(noted(w, "lead", file_path=state), "a subagent")
+        more = {}
+        self.assertEqual(noted(w, "lead", file_path=state), "call-1 STATE.md")
+        self.assertEqual(noted(w, "research", "Bash", command="echo x >> states/research.md"), "call-1 states/research.md")
+        w = self.world({"state": "./STATE.md"})
+        w.start("anything")
+        self.assertIsNone(noted(w, "s1", "Bash", command="cat STATE.md"))
+        self.assertEqual(noted(w, "s1", "Bash", command="cd notes && echo x > ../STATE.md"), "call-1 ./STATE.md", "without roles, every session")
 
     def test_does_not_ask_while_something_runs_nor_a_role_that_may_not_save(self):
         w = self.world()
@@ -651,7 +766,7 @@ BLOCKED = {
         "git commit -m x", "git push origin main", "git add a.md", "git restore a.md", "git checkout -- a.md", "git stash", "git stash push -m x",
         "git reset --hard", "git clean -fd", "git switch -c x", "git rm x.md", "git mv a b", "git branch -D x", "git branch x", "git tag v1", "git pull",
         "git -C memory commit -m x", "cd notes && git commit -m x", "git stage a.md", "git update-ref refs/heads/main HEAD~1", "git worktree add ../x",
-        "git config a.b c", "git config --unset a.b", "git reflog expire --all", "git fetch origin main:main", "git -c alias.x=commit x",
+        "git tag --sort=refname v1", "git tag -d v1", "git symbolic-ref HEAD refs/heads/x", "git reflog delete HEAD@{1}", "git config a.b c", "git config --unset a.b", "git reflog expire --all", "git fetch origin main:main", "git -c alias.x=commit x",
         "bash -c \"git commit -m x\"", "timeout 60 git push origin main", "env A=1 git commit -m x", "if true; then git commit -m x; fi",
         "for f in a b; do git add $f; done", "(git commit -m x)", "echo \"$(git push)\"", "sleep 1 & git push", "eval \"git push\"", "bash <<EOF\ngit push\nEOF",
         "ls | xargs git add", "uv run python -c \"import os; os.system('git push')\"", HERE.format("import subprocess\nsubprocess.run(['git', 'commit', '-m', x])"),
@@ -678,7 +793,8 @@ ALLOWED = {
         "find notes -name '*.tmp' -delete", "cd notes && touch a.md", "(cd memory && ls); touch notes/a", "node -e \"console.log(require('fs').readFileSync('memory/a.md'))\"",
         "git status --short", "git diff --stat", "git log -3 --format=%s", "git stash list", "git branch --show-current", "git submodule status", "git apply --check x.patch",
         "git tag -l", "git -C memory diff", "git fetch origin", "git config --get a.b", "git config user.name", "git worktree list", "git reflog", "git show HEAD@{1}", "git --version",
-        "gh pr view 3", "gh api repos/o/r/pulls", "gh auth status", "(cd src && git diff --stat)", "git -C /tmp/other commit -m x", "cd /tmp/other && git push",
+        "gh pr view 3", "gh api repos/o/r/pulls", "gh auth status", "gzip -dc a.gz", "if (( j > 3 )); then ls; fi", "for ((i = 0; i > 3; i--)); do ls; done", "[[ $a > $b ]] && ls",
+        "perl -MList::Util=sum -e 'print sum(1, 2)' a.md", "rsync -an a/ memory/", "git reflog -n 5", "git tag --sort=-v:refname", "git symbolic-ref HEAD", "(cd src && git diff --stat)", "git -C /tmp/other commit -m x", "cd /tmp/other && git push",
     ],
     ("research", "PowerShell"): [
         '[IO.File]::ReadAllText("memory/a.md")', "copy memory/a.md notes/b.md", r"Set-Content notes\a.md x", "Get-Content memory/a.md | Out-File notes/a.md", "git status --short",
@@ -756,6 +872,134 @@ class Write(Case):
         matcher = json.loads((PLUGIN / "hooks/hooks.json").read_text("utf-8"))["hooks"]["PreToolUse"][0]["matcher"]
         for tool in ("Write", "Edit", "NotebookEdit", "Bash", "PowerShell", "Monitor", "mcp__terminal__run_in_terminal"):
             self.assertTrue(re.fullmatch(matcher, tool), tool)
+
+
+CODER = {"state": "work/state.md", "lead": "lead", "folders": {"roles": "work/roles", "tasks": "work/tasks"}, "commits": ["lead", "keeper"], "roles": {
+    "lead": {"writes": ["work/**"]},
+    "code": {"writes": ["**", "!.claude/**", "!work/state.md", "!work/decisions.md", "!work/rules.md", "!work/roles/**"]},   # as `prepare` makes it
+    "keeper": {"writes": ["**", "!.claude/**", "!work/state.md", "!work/roles/**"]},
+    "free": {"writes": ["**"]}, "deep": {"writes": ["**", "!**/*.lock"]},
+}}
+GONE = {   # each takes, for `code`, something that it may not write
+    "Bash": [
+        "rm -rf work", "rm -rf work/", "rm -r ./work", "rm work/*", "rm -rf work/*", "rm work/*.md", "rm work/s*", "rm work/[a-s]*.md", "rm work/{state,rules}.md", "rm -rf {src,work}",
+        "rm -rf .", "rm -rf ./*", "rm -rf *", "rm -rf ..", 'rm -rf "../my project"', "rm -rf .claude", "rm -r .cl*", "mv work old", "mv work/* old", "mv work/roles src/", "mv -t src work", "mv ../my\\ project ../x",
+        "cd work && rm *", "cd work; rm -rf ../work", "(cd work && rm -f *.md)", "for f in work/*; do rm $f; done", "for d in src work; do rm -rf $d; done", "D=work; rm -rf $D", "bash -c 'rm -rf work'",
+        "timeout 5 rm -rf work", "env A=1 rm -rf work", "sudo rm -rf work", "\\rm -rf work", "rmdir work", "find work -delete", "find . -name '*.md' -delete", "find . -name 'state*' -exec rm {} +",
+        "find . -type d -name work -exec rm -rf {} \\;", "find . -name '*.md' | xargs rm", "find . -name '*.md' -print0 | xargs -0 -I{} rm {}", "ls | xargs rm -rf", "git ls-files | xargs rm", "truncate -s 0 work/*",
+        "sed -i d work/*.md", "shred -u work/*", "tee work/* < /dev/null", "gzip -r work", "rsync -a --delete src/ work/", "rsync -a --remove-source-files work/ src/", "cp src/state.md work/", "cp src/*.md work", "mv src/state.md work",
+        "cp -r src/work .", "cp -r src/work/. work", "ln -sf /tmp/x work/state.md", "npx rimraf work", "busybox rm -rf work", "trap 'rm -rf work' EXIT", "find . -not -name '*.py' -delete", "cmd //c 'rd /s /q work'", "cmd /c 'del /q work'", "rename s/a/b/ work/*", "D=wo; D+=rk; rm -rf $D", 'F="src work"; rm -rf $F', "N='*.md'; find . -name \"$N\" -delete", "find . -iname '*.MD' -delete",
+        "node -e \"require('fs').rmSync('work', {recursive: true})\"", "perl -e 'unlink glob \"work/*\"'",
+        HERE.format("import shutil\nshutil.rmtree('work')"), HERE.format("import os\nos.rename('work', 'old')"), HERE.format("import shutil\nshutil.move('work', 'old')"),
+        HERE.format("from pathlib import Path\nfor f in Path('work').glob('*'):\n    f.unlink()"), HERE.format("from pathlib import Path\nfor f in Path('.').rglob('*.md'):\n    f.unlink()"),
+        HERE.format("import glob, os\nfor f in glob.glob('work/*'):\n    os.remove(f)"), HERE.format("import shutil\nshutil.copy('src/state.md', 'work')"),
+        HERE.format("import subprocess\nsubprocess.run(['rm', '-rf', 'work'])"),
+    ],
+    "PowerShell": [
+        "Remove-Item -Recurse -Force work", "Remove-Item work/*", "rm -r -fo work", "del work\\*.md", "rd /s /q work", "Move-Item work old", "Move-Item -Path work -Destination old", "Rename-Item work old", "ren work old",
+        "Clear-Content work/*", "Get-ChildItem work | Remove-Item", "Get-ChildItem work | Remove-Item -Recurse", "gci work | % { Remove-Item $_ }", "Get-ChildItem -Recurse -Filter *.md | ForEach-Object { Remove-Item $_.FullName }",
+        "Get-ChildItem work | Where-Object { $_.Length -gt 0 } | Remove-Item", "[IO.Directory]::Delete('work', $true)", "[System.IO.Directory]::Move('work', 'old')", "$d = 'work'; Remove-Item $d -Recurse",
+        "foreach ($d in 'src','work') { Remove-Item $d -Recurse }", "Get-Item work | Remove-Item -Recurse", "Get-ChildItem src | Move-Item -Destination work", "Copy-Item src/state.md work", "robocopy src work /MIR", "robocopy work old /MOVE", 'cmd /c "rd /s /q work"',
+    ],
+}
+UNTOLD = {   # what they take is known only once they run
+    "Bash": ["rm -rf $NOT_SET_HERE", 'rm -rf "$(cat list.txt)"', "rm `cat list.txt`", "while read f; do rm \"$f\"; done < list.txt", "cat list.txt | xargs rm", 'cd "$(cat where.txt)" && rm -rf work', "f() { rm -rf \"$1\"; }; f work",
+             "mv $NOT_SET_HERE old", "for f in src $(cat list.txt); do rm -rf $f; done", "node -e \"require('fs').rmSync(process.argv[1])\"", HERE.format("import os, sys\nos.remove(sys.argv[1])"), HERE.format("import shutil\nshutil.rmtree(input())"), HERE.format("import subprocess, sys\nsubprocess.run(['rm', sys.argv[1]])")],
+    "PowerShell": ["Remove-Item (Join-Path work state.md)", "Remove-Item $notSetHere -Recurse", "Get-Content list.txt | Remove-Item", "Get-Content list.txt | ForEach-Object { Remove-Item $_ }"],
+}
+STAYS = {   # `code` may do these
+    "Bash": [
+        "rm -rf src", "rm -rf build node_modules", "rm src/*", "rm -rf src/__pycache__", "rm -f *.log", "rm -rf work/notes", "rm work/notes/*", "rm work/tasks/001.md", "mv src lib", "mv src/a.py src/b.py", "mv src/a.py work/notes",
+        "cp -r src lib", "cp src/a.py work/notes/", "find . -name '*.pyc' -delete", "find . -name __pycache__ -type d -exec rm -rf {} +", "find . -name '*.pyc' | xargs rm -f", "find src -delete", "find . -name '*.none' -exec rm {} +",
+        "find . -name '*.md' -exec grep -l pump {} +", "find . -name '*.md' | xargs grep pump", "ls work", "cat work/*", "wc -l work/*.md", "cd src && rm *", "cd src && ls | xargs rm", "for f in src/*; do rm $f; done", "rsync -a --delete src/ lib/",
+        "T=/tmp/x; rm -rf $T", 'T=$(mktemp -d); cp src/a.py "$T"; rm -rf "$T"', "find . \\( -name '*.pyc' -o -name '*.pyo' \\) -not -path './x/*' -delete", "node -e \"console.log(['work'].map(x => x + ' removed'))\"", "rm -rf /tmp/x", "touch work/notes/{a,b}.md", "sed -i s/a/b/ src/*", "gzip -k src/a.py", "rsync -an --delete src/ work/", "echo $NOT_SET_HERE", "cat $NOT_SET_HERE", "grep -r pump $(cat list.txt)",
+        "tar -czf /tmp/w.tgz work", "cp -r work /tmp/copy", HERE.format("from pathlib import Path\nfor f in Path('.').rglob('*.pyc'):\n    f.unlink()"), HERE.format("import shutil\nshutil.rmtree('src/__pycache__')"),
+        HERE.format("import shutil\nfrom pathlib import Path\n[shutil.rmtree(d) for d in Path('.').rglob('__pycache__')]"), HERE.format("import os, tempfile\nf = tempfile.mktemp()\nos.remove(f)"),
+        HERE.format("from pathlib import Path\nroot = Path('.')\nfor d in root.rglob('__pycache__'):\n    for f in d.iterdir():\n        f.unlink()\n    d.rmdir()"),
+        HERE.format("items = [1, 2]\nitems.remove(1)\nprint('a-b'.replace('-', '/'))"),
+    ],
+    "PowerShell": [
+        "Remove-Item -Recurse src", "Get-ChildItem src | Remove-Item", "Get-ChildItem -Recurse -Filter *.pyc | Remove-Item", "Get-ChildItem -Recurse -Include *.pyc | ForEach-Object { Remove-Item $_.FullName }", "Get-ChildItem work",
+        "Move-Item src lib", "Remove-Item work/notes -Recurse", "Get-ChildItem work | Select-Object Name", "Copy-Item src/a.py work/notes", "robocopy src lib /MIR",
+    ],
+}
+BY_GIT = ["git rm -r work", "git rm work/state.md", "git mv work old", "git clean -fdx", "git clean -fd work", "git restore work/state.md", "git restore .", "git checkout -- work/state.md", "git checkout HEAD work/state.md",
+          "git checkout .", "git reset --hard", "git stash", "git stash push -u", "git -C work rm state.md", "cd work && git restore state.md"]
+BY_GIT_ALLOWED = ["git add work/state.md", "git commit -am x", "git rm src/a.py", "git rm --cached work/state.md", "git mv src/a.py src/b.py", "git clean -fd src", "git clean -nd", "git restore src/a.py", "git restore --staged work/state.md",
+                  "git checkout main", "git checkout -b work2", "git switch main", "git reset", "git stash list", "git push"]
+
+
+class Taken(Case):
+    """What a role may not write is not removed, moved nor emptied, however the command names it."""
+
+    def world(self, settings=CODER):
+        w = super().world(settings)
+        for file in ("work/state.md", "work/decisions.md", "work/rules.md", "work/roles/code.md", "work/tasks/001.md", "work/notes/a.md", "src/a.py", "src/state.md", "src/work/state.md", "src/__pycache__/a.pyc", "list.txt"):
+            (w.root / file).parent.mkdir(parents=True, exist_ok=True)
+            (w.root / file).write_text("pump", "utf-8")
+        (w.root / "STATE.md").unlink()
+        return w
+
+    refusals = Write.refusals
+
+    def test_what_takes_it_is_refused(self):
+        w = self.world()
+        for tool, commands in GONE.items():
+            refused = self.refusals(w, "code", tool, commands)
+            self.assertEqual([command for command in commands if command not in refused], [], f"{tool}: these passed")
+
+    def test_what_cannot_be_told_is_refused_and_says_how_to_do_it(self):
+        w = self.world()
+        for tool, commands in UNTOLD.items():
+            refused = self.refusals(w, "code", tool, commands)
+            self.assertEqual([command for command in commands if command not in refused], [], f"{tool}: these passed")
+            self.assertEqual(self.refusals(w, "free", tool, commands), [], "a role that may write everything")
+        reason = str(w.tool("Bash", "code", command="rm -rf $NOT_SET_HERE"))
+        self.assertIn("cannot be told", reason)
+        self.assertIn("name", reason.lower())
+
+    def test_what_takes_nothing_of_it_passes(self):
+        w = self.world()
+        for tool, commands in STAYS.items():
+            self.assertEqual(self.refusals(w, "code", tool, commands), [], f"{tool}: these were refused")
+
+    def test_a_role_that_commits_does_not_take_it_through_git(self):
+        w = self.world()
+        w.git("init", "-q", "-b", "main")
+        w.git("add", "work", "src")
+        w.git("commit", "-qm", "x")
+        refused = self.refusals(w, "keeper", "Bash", BY_GIT)
+        self.assertEqual([command for command in BY_GIT if command not in refused], [], "these passed")
+        self.assertEqual(self.refusals(w, "keeper", "Bash", BY_GIT_ALLOWED), [], "these were refused")
+        self.assertEqual(self.refusals(w, "code", "Bash", ["rm -rf .git", "echo x > .git/HEAD"]), ["rm -rf .git", "echo x > .git/HEAD"], "nor the repository, a role that may not commit")
+
+    def test_a_folder_too_large_to_look_into_is_not_told(self):
+        w = self.world()
+        project = common.Project(w.root)
+
+        def beyond(role, command):   # with no time left to look
+            walk = shell.changes(command, str(w.root))
+            walk.until = 0
+            return write.beyond(project, role, walk)
+        self.assertEqual(beyond("deep", "rm -rf src"), ([], ["src"]))
+        self.assertEqual(beyond("deep", "rm src/a.py"), ([], []), "a file")
+        self.assertEqual(beyond("code", "rm -rf src"), ([], []), "its patterns alone tell: nothing there is taken from it")
+
+    def test_the_reason_says_what_would_go(self):
+        w = self.world()
+        w.start("code")
+        reason = w.tool("Bash", command="rm -rf work")["hookSpecificOutput"]["permissionDecisionReason"]
+        for part in ("work/state.md", "`lead`", "`code`"):
+            self.assertIn(part, reason)
+
+    def test_the_lead_is_told_how_a_role_is_added(self):
+        w = self.world()
+        w.start("lead")
+        reason = w.tool("Edit", file_path=str(w.file))["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("skill `prepare`", reason)
+        self.assertIn("the user has accepted", reason)
+        self.assertNotIn("tell `lead`", reason)
+        self.assertIsNone(w.tool("Bash", command=f'python3 "{(PLUGIN / "skills/prepare/scripts/prepare.py").as_posix()}" "{w.root.as_posix()}" --role "guides: docs/**" --does "guides: x"'))
 
 
 class Closed(Case):
@@ -839,6 +1083,23 @@ class Installed(Case):
         self.assertIn("only reads", str(w.hook("PreToolUse", env={"PATH": "/nowhere", "OS": "none"}, **push)))
         (w.base / "data/python").write_text(str(w.base / "removed/python"), "utf-8")
         self.assertIn("only reads", str(w.hook("PreToolUse", **push)))
+
+    def test_a_noted_python_that_fails_is_dropped_and_another_one_tried(self):
+        w = self.world()
+        w.start("research")
+        push = {"tool_name": "Bash", "tool_input": {"command": "git push"}}
+        note, broken = w.base / "data/python", w.base / "venv/python"
+        broken.parent.mkdir()
+        broken.write_bytes(b"#!/bin/sh\necho 'No Python at ...' >&2\nexit 103\n")   # a venv whose base is gone
+        broken.chmod(0o755)
+        note.write_text(broken.as_posix(), "utf-8")
+        self.assertIn("only reads", str(w.hook("PreToolUse", **push)))
+        self.assertNotIn("venv", note.read_text("utf-8"), "not tried again")
+        self.assertTrue(note.read_text("utf-8").strip(), "the one that works is noted")
+        note.write_text(broken.as_posix(), "utf-8")
+        nowhere = {"PATH": "/nowhere", "OS": "none"}
+        self.assertIn("Python 3", w.hook("UserPromptSubmit", env=nowhere, prompt="Go on.")["systemMessage"], "none works: the user is told")
+        self.assertIsNone(w.hook("PreToolUse", env=nowhere, **push), "and nothing stops")
 
 
 def run_one(test):

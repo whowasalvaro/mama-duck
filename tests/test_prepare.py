@@ -65,6 +65,11 @@ class Prepare(unittest.TestCase):
             self.assertEqual([file for file in no if project.may_write(role, file)], [], role)
         self.assertEqual([project.state_of(role) for role in project.roles], ["work/state.md", None, None], "only the lead saves it")
 
+    def test_a_role_for_a_kind_of_file_gets_none_of_what_the_lead_keeps(self):
+        self.prepare(roles=["--role", "guides: **/*.md, **/*.json", "--does", "guides: Guides."])
+        project = Project(self.root)
+        self.assertEqual([file for file in FILES if project.may_write("guides", file)], ["work/tasks/TEMPLATE.md"])
+
     def test_run_again_it_changes_nothing_and_adds_what_is_missing(self):
         self.prepare("--goal", "Pumps.")
         for file in FILES - {f".claude/{NAME}.json"}:
@@ -138,6 +143,57 @@ class Prepare(unittest.TestCase):
                 self.assertNotEqual(done.returncode, 0)
                 self.assertIn(why, done.stderr)
                 self.assertEqual(self.held(), {})
+
+    def test_a_role_that_the_user_accepted_is_added_and_the_rest_stays(self):
+        self.prepare("--model", "research=haiku")
+        file = self.root / f".claude/{NAME}.json"
+        file.write_text(json.dumps({**json.loads(file.read_text("utf-8")), "clearAt": 90000, "language": "Spanish"}), "utf-8")
+        before, held = json.loads(file.read_text("utf-8")), self.held()
+        new = ["--role", "guides: docs/**, *.{md,txt}", "--does", "guides: Keeps the guides.", "--model", "guides=haiku"]
+        said = self.prepare("--try", roles=new).stdout
+        self.assertEqual(self.held(), held, "a trial")
+        self.assertIn("guides may write", said)
+        done = self.prepare(roles=new)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        after = json.loads(file.read_text("utf-8"))
+        guides = after["roles"].pop("guides")
+        self.assertEqual(after, before)
+        self.assertEqual(guides["model"], "haiku")
+        project = Project(self.root)
+        self.assertEqual([project.may_write("guides", path) for path in ("docs/a.md", "README.md", "a.txt", "work/tasks/1.md", "src/a.py", "work/state.md")], [True] * 4 + [False] * 2)
+        self.assertIn("Keeps the guides.", (self.root / "work/roles/guides.md").read_text("utf-8"))
+        self.assertEqual({path: text for path, text in self.held().items() if path in held and path != f".claude/{NAME}.json"}, {
+            path: text for path, text in held.items() if path != f".claude/{NAME}.json"})
+
+    def test_a_role_that_there_is_is_changed(self):
+        self.prepare("--model", "build=haiku")
+        done = self.prepare("--commits", "lead", "build", roles=["--role", "build: src/**, work/**", "--role", "lead: README.md"])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        project = Project(self.root)
+        self.assertEqual((project.roles["build"]["model"], project.commits, list(project.roles)), ("haiku", ["lead", "build"], ["lead", "research", "build"]))
+        for role, yes, no in (("build", ("src/a.py", "work/tasks/1.md"), ("README.md", "work/state.md", "work/roles/lead.md", f".claude/{NAME}.json")),
+                              ("lead", ("README.md", "work/state.md", "work/roles/lead.md"), ("src/a.py", f".claude/{NAME}.json"))):
+            self.assertEqual([[project.may_write(role, file) for file in files] for files in (yes, no)], [[True] * len(yes), [False] * len(no)], role)
+        self.assertEqual(self.prepare("--model", "build=sonnet", roles=[]).returncode, 0)
+        self.assertEqual(Project(self.root).roles["build"]["model"], "sonnet", "its model alone")
+
+    def test_a_faulty_change_writes_nothing(self):
+        self.prepare()
+        before = self.held()
+        for why, roles in (("what these do: guides", ["--role", "guides: docs/**"]), ("guides is not one", ["--model", "guides=haiku"]), ("nobody", ["--commits", "nobody"]),
+                           ("same name", ["--role", "build: a/**", "--role", "build: b/**"]), ("names nothing", ["--role", "build: ../other/**"])):
+            done = self.prepare(roles=roles)
+            self.assertNotEqual(done.returncode, 0, why)
+            self.assertIn(why, done.stderr)
+            self.assertEqual(self.held(), before)
+
+    def test_nothing_is_written_outside_the_project(self):
+        beside = self.root.parent
+        for folder in ("../team", (beside / "team").as_posix(), "work/../../team"):
+            done = self.prepare("--folder", folder)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("inside the project", done.stderr)
+            self.assertEqual((self.held(), [path.name for path in beside.iterdir()]), ({}, ["my project"]))
 
     def test_a_trial_says_who_could_write_what_and_writes_nothing(self):
         for file in ("src/a.py", "docs/a.md", "README.md", "data/x.csv"):
@@ -228,6 +284,24 @@ class Texts(unittest.TestCase):
                 self.assertTrue((path.parent / link).exists(), f"{path}: {link}")
             for file in re.findall(r"\$\{CLAUDE_SKILL_DIR\}/([\w/.]+)", text):
                 self.assertTrue((path.parent / file).exists(), f"{path}: {file}")
+
+    def test_a_role_is_added_by_the_script_and_only_with_the_users_yes(self):
+        skill = (PLUGIN / "skills/prepare/SKILL.md").read_text("utf-8").split("## Add or change a role")[1]
+        for part in ("scripts/prepare.py", "--role", "yes", "your own"):
+            self.assertIn(part, skill)
+        self.assertNotIn("Add it under `roles`", skill, "the hooks refuse it to the session that directs")
+
+    def test_the_readme_says_where_the_command_comes_from(self):
+        needs = (PLUGIN / "README.md").read_text("utf-8").split("## Requirements")[1].split("## Install")[0]
+        self.assertIn("the command `claude`", needs)
+        self.assertIn("https://code.claude.com/docs/en/quickstart", needs)
+
+    def test_it_is_signed(self):
+        for file in ("LICENSE", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json"):
+            self.assertIn("whowasalvaro", (PLUGIN / file).read_text("utf-8"), file)
+        for path in PLUGIN.rglob("*"):
+            if path.is_file() and ".git" not in path.parts and path.suffix != ".png":
+                self.assertNotIn("[PLACE" + "HOLDER]", path.read_text("utf-8"), path)
 
     def test_the_texts_are_short(self):
         for path in self.texts:

@@ -8,10 +8,12 @@ import json
 import os
 import re
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[1]
 CLEAR_AT = 200_000   # as in clear.js
+NONE = "none"   # `Role: none`: the user takes the role off a session
 KINDS = {"object": (dict, "an object"), "array": (list, "a list"), "string": (str, "a text"), "integer": (int, "a whole number")}
 
 
@@ -44,18 +46,46 @@ def fault(value, rule, where="the file"):
     return None
 
 
+def braces(text):
+    """The texts that a shell makes of one with braces, such as a.{js,py}. A range, {1..9}, becomes a wildcard."""
+    found = re.search(r"\{([^{}]*(?:,|\.\.)[^{}]*)\}", text)
+    if not found:
+        yield text
+        return
+    for part in found[1].split(",") if "," in found[1] else "*":
+        yield from braces(text[:found.start()] + part + text[found.end():])
+
+
+@lru_cache(maxsize=None)
+def plain(glob):
+    """A pattern of `writes` without its other spellings: ./notes/ is notes/**, **/**/ is **/, and each brace a pattern."""
+    glob = re.sub(r"^(\./)+", "", glob).lstrip("/")
+    glob = re.sub(r"(\*\*/)+", "**/", glob + ("**" if glob.endswith("/") else ""))
+    return list(braces(glob))
+
+
+@lru_cache(maxsize=None)
 def pattern(glob):
     """A pattern of `writes` as a regular expression. notes/** and notes/ mean the folder and all in it."""
-    glob = glob.strip("/") + ("/**" if glob.endswith("/") else "")
-    if glob.endswith("/**"):
-        return pattern(glob[:-3]) + "(/.*)?"
-    return "".join({"**/": "(.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}.get(part, re.escape(part))
-                   for part in re.split(r"(\*\*/|\*\*|\*|\?)", glob))
+    def expression(glob):
+        if glob.endswith("/**"):
+            return expression(glob[:-3]) + "(/.*)?"
+        return "".join({"**/": "(.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}.get(part, re.escape(part))
+                       for part in re.split(r"(\*\*/|\*\*|\*|\?)", glob))
+    return "|".join(map(expression, plain(glob)))
 
 
 def folded(path):
     """A path as Windows and macOS compare it: without case."""
     return path.lower() if sys.platform in ("win32", "darwin") else path
+
+
+def linked(path):
+    """Where a link leads, or None if the path is no link. It is read and not followed."""
+    try:
+        return os.readlink(path).replace("\\\\?\\UNC\\", "\\\\").replace("\\\\?\\", "")
+    except (OSError, ValueError):
+        return None
 
 
 class Project:
@@ -80,6 +110,18 @@ class Project:
             for name in names:
                 if name not in self.roles:
                     raise BrokenSettings(f"{key} names {name}, which is not one of the roles")
+        shared = {"state": self.settings["state"], **{f"folders.{key}": path for key, path in self.settings.get("folders", {}).items()}}
+        for role, rule in self.roles.items():
+            if re.search(r"[/\\:]", role) or role.lower() == NONE:
+                raise BrokenSettings(f"a role cannot be called {role}")
+            shared.update({f"roles.{role}.state": rule["state"]} if "state" in rule else {})
+        for key, path in shared.items():
+            if self.strays(path):
+                raise BrokenSettings(f"{key} must be inside the project, and {path} is not")
+        for role, rule in self.roles.items():
+            for glob in rule["writes"]:
+                if re.search(r"(^|/)\.\.(/|$)|^[./]*$", glob.lstrip("!")):
+                    raise BrokenSettings(f"roles.{role}.writes: {glob} names nothing in the project")
         if self.warn_at > self.clear_at:
             raise BrokenSettings("warnAt is over clearAt")
 
@@ -91,19 +133,53 @@ class Project:
         except ValueError as error:
             raise BrokenSettings(f"it is not JSON ({error})")
 
-    def inside(self, path):
-        """The path from the root, with /, or None if it is outside the project."""
-        real = os.path.realpath(path)
-        if folded(real) == folded(self.root):
+    def within(self, path):
+        """A whole path, from the root and with /, or None if it is outside the project. Links are not looked at."""
+        if folded(path) == folded(self.root):
             return ""
-        return real[len(self.root) + 1:].replace(os.sep, "/") if folded(real).startswith(folded(self.root) + os.sep) else None
+        return path[len(self.root) + 1:].replace(os.sep, "/") if folded(path).startswith(folded(self.root) + os.sep) else None
+
+    def inside(self, path):
+        """The same, once its links are followed."""
+        return self.within(os.path.realpath(path))
+
+    def strays(self, path):
+        """Whether a path of the settings leads out of the project, by itself or through a link. Nothing outside is opened to
+        know it: a link to another computer, once followed, is already a call over the network."""
+        if re.match(r"[/\\]|[A-Za-z]:", path):
+            return True
+        path = os.path.normpath(os.path.join(self.root, path))
+        for _ in range(40):   # links that lead to links
+            if self.within(path) is None:
+                return True
+            at, rest = self.root, Path(self.within(path)).parts
+            for i, part in enumerate(rest):
+                at = os.path.join(at, part)
+                target = linked(at)
+                if target is not None:
+                    path = os.path.normpath(os.path.join(os.path.dirname(at), target, *rest[i + 1:]))
+                    break
+            else:
+                return False
+        return True
+
+    def globs(self, role):
+        """The patterns that give a role what it may write, and those that take it away."""
+        rule = self.roles[role]
+        return ([*(glob for glob in rule["writes"] if not glob.startswith("!")), *([rule["state"]] if "state" in rule else [])],
+                [glob[1:] for glob in rule["writes"] if glob.startswith("!")])
 
     def may_write(self, role, relative):
-        rule = self.roles[role]
-        given = [glob for glob in rule["writes"] if not glob.startswith("!")] + [rule.get("state", "")]
-        taken = [glob[1:] for glob in rule["writes"] if glob.startswith("!")]
-        matches = [any(re.fullmatch(folded(pattern(glob)), folded(relative)) for glob in globs if glob) for globs in (given, taken)]
-        return matches[0] and not matches[1]
+        given, taken = (any(re.fullmatch(folded(pattern(glob)), folded(relative)) for glob in globs) for globs in self.globs(role))
+        return given and not taken
+
+    def may_write_all(self, role, folder):
+        """Whether the patterns alone tell that a role may write all that a folder holds, whatever it is."""
+        given, taken = ([one for glob in globs for one in plain(glob)] for globs in self.globs(role))
+        start = folded(f"{folder}/" if folder else "")
+        reached = [folded(re.split(r"[*?]", glob)[0]) for glob in taken]
+        return any(glob.endswith("**") and re.fullmatch(folded(pattern(glob)), folded(folder)) for glob in given) and not any(
+            reach.startswith(start) or start.startswith(reach) for reach in reached)
 
     def state_of(self, role):
         """The state file that a session of this role saves, from the root, or None. Without roles, every session saves."""
@@ -130,6 +206,12 @@ class Notes:
         self.python = data / "python"   # read by run.sh
         self.folder = data / "sessions" / re.sub(r"[^\w-]", "", session)
         self.lead = data / "leads" / f"{hashlib.sha256(folded(project).encode()).hexdigest()[:16]}.json"
+
+    def keep_python(self):
+        """Notes the Python that runs this, which works, if run.sh has none noted."""
+        if not self.python.exists() or not self.python.stat().st_size:
+            self.python.parent.mkdir(parents=True, exist_ok=True)
+            self.python.write_text(sys.executable, "utf-8")
 
     def read(self, name):
         try:
@@ -167,7 +249,9 @@ def run(act):
         event = json.loads(sys.stdin.buffer.read().decode("utf-8"))
         project = Project(root)
         if project.settings is not None:
-            answer = act(event, project, Notes(project.root, event["session_id"]))
+            notes = Notes(project.root, event["session_id"])
+            notes.keep_python()
+            answer = act(event, project, notes)
     except BrokenSettings as error:
         trouble = f"its settings file is not valid, so it does nothing here: {error}."
     except Exception as error:

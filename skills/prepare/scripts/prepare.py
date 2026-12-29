@@ -2,7 +2,8 @@
 
 Writes the settings file and the files that the sessions share, from the plugin's templates, with the roles that the user
 accepted. It only adds: a file that exists is kept, and a project that is already prepared is checked and gets what it
-lacks. With --try it writes nothing, and says which files of the project each role could write.
+lacks. There, --role, --model and --commits add a role to the settings or change one, and leave the rest as it is. With
+--try it writes nothing, and says which files of the project each role could write.
 """
 import argparse
 import json
@@ -33,35 +34,62 @@ def model(text):
     return role, name
 
 
-def globs(patterns, folder):
-    """What a role may write: what was asked, its report, and never the settings nor what only the lead keeps."""
-    asked = [glob.strip() for glob in patterns.split(",") if glob.strip()]
+def globs(patterns, settings, is_lead=False):
+    """What a role may write: what was asked, its report, and never the settings nor what only the lead keeps. The lead writes
+    in all that the sessions share."""
+    asked = [glob.strip() for glob in re.split(r",(?![^{]*\})", patterns) if glob.strip()]
+    state, folders = Path(settings["state"]), {key: path.strip("/") for key, path in settings.get("folders", {}).items()}
+    shared = [(state.parent / name).as_posix() for name in (state.name, "decisions.md", "rules.md")]
+    if "roles" in folders:
+        shared.append(f"{folders['roles']}/**")
 
-    def reaches(file):
-        return any(re.fullmatch(pattern(glob), file) for glob in asked if not glob.startswith("!"))
+    def reaches(glob):
+        examples = [re.sub(r"\*+$", name, glob).replace("*", "x") for name in ("x", "x.md", "x.json")]
+        return any(re.fullmatch(pattern(one), file) for one in asked if not one.startswith("!") for file in examples)
 
-    kept = [".claude/**", *(f"{folder}/{name}" for name in ("state.md", "decisions.md", "rules.md", "roles/**"))]
-    return [*asked, *([] if reaches(f"{folder}/tasks/x.md") else [f"{folder}/tasks/*.md"]),
-            *(f"!{glob}" for glob in kept if reaches(glob.replace("**", "x")))]
+    if is_lead:
+        shared = [f"{state.parent.as_posix()}/**"] if state.parent.name else shared
+        needed, kept = [*shared, *(f"{path}/**" for path in folders.values() if not f"{path}/".startswith(f"{state.parent.as_posix()}/"))], [".claude/**"]
+    else:
+        needed, kept = [f"{folders['tasks']}/*.md"] if "tasks" in folders else [], [".claude/**", *shared]
+    return [*asked, *(glob for glob in needed if not reaches(glob)), *(f"!{glob}" for glob in kept if reaches(glob))]
 
 
 def first_settings(options):
     """The settings of a project that has none."""
-    folder, models, roles = options.folder.strip("/"), dict(options.model), dict(options.role)
+    folder, models, roles = options.folder.rstrip("/"), dict(options.model), dict(options.role)
     if len(roles) < len(options.role) or options.lead in roles:
         raise BrokenSettings(f"two roles have the same name; the one that directs is {options.lead} and needs no --role")
     for role in (*models, *dict(options.does)):
         if role not in (options.lead, *roles):
             raise BrokenSettings(f"{role} is not one of the roles")
-    writes = {options.lead: [f"{folder}/**"], **{role: globs(patterns, folder) for role, patterns in roles.items()}}
-    return {
+    settings = {
         "state": f"{folder}/state.md",
         **({"language": options.language} if options.language else {}),
         "folders": {"roles": f"{folder}/roles", "tasks": f"{folder}/tasks"},
         "lead": options.lead,
         "commits": [options.lead] if options.commits is None else options.commits,
-        "roles": {role: {**({"model": models[role]} if role in models else {}), "writes": may} for role, may in writes.items()},
     }
+    writes = {options.lead: [f"{folder}/**"], **{role: globs(patterns, settings) for role, patterns in roles.items()}}
+    return {**settings, "roles": {role: {**({"model": models[role]} if role in models else {}), "writes": may} for role, may in writes.items()}}
+
+
+def changed_settings(settings, options):
+    """The settings of a prepared project with what was asked for its roles, and the rest as it is."""
+    asked, lead = dict(options.role), settings.get("lead", options.lead)
+    if len(asked) < len(options.role):
+        raise BrokenSettings("two roles have the same name")
+    roles = {role: dict(rule) for role, rule in settings.get("roles", {}).items()}
+    if asked and not roles:
+        roles[lead] = {"writes": globs("", settings, is_lead=True)}
+    for role, patterns in asked.items():
+        roles.setdefault(role, {})["writes"] = globs(patterns, settings, role == lead)
+    for role in (*dict(options.model), *dict(options.does)):
+        if role not in roles:
+            raise BrokenSettings(f"{role} is not one of the roles")
+    for role, name in options.model:
+        roles[role]["model"] = name
+    return {**settings, **({"lead": lead, "roles": roles} if roles else {}), **({"commits": options.commits} if options.commits is not None else {})}
 
 
 def reach(project):
@@ -149,22 +177,23 @@ def main():
         sys.exit(f"There is no folder {root}.")
     try:
         project = Project(root)
-        if project.settings is None or options.only_try and options.role:
+        before = project.settings
+        if before is None:
             if not options.role:
                 sys.exit("Nothing was written: propose the roles to the user, and name those they accept with --role and --does.")
-            if (root / options.folder).exists() and project.settings is None:
+            if (root / options.folder).exists():
                 sys.exit(f"Nothing was written: {options.folder} already exists and is something else. Choose another --folder.")
-            lacking = [role for role, _ in options.role if role not in dict(options.does)]
-            if lacking and not options.only_try:
-                sys.exit(f"Nothing was written: say with --does what these do: {', '.join(lacking)}.")
-            project = Project(root, first_settings(options))
-            if not options.only_try:
-                add(root, project.file, json.dumps(project.settings, indent=2, ensure_ascii=False) + "\n")
-            lines.append(("created", project.file))
-        else:
-            lines.append(("kept", project.file))
-            if options.role:
-                lines.append(("NOT CHANGED, a role is added in the settings", "the roles"))
+        settings = first_settings(options) if before is None else changed_settings(before, options)
+        lacking = [role for role, _ in options.role if role not in (dict(options.does) if before is None else {**dict(options.does), **before.get("roles", {})})]
+        if lacking and not options.only_try:
+            sys.exit(f"Nothing was written: say with --does what these do: {', '.join(lacking)}.")
+        project = Project(root, settings)
+        if settings != before and not options.only_try:
+            file = root / project.file
+            file.parent.mkdir(exist_ok=True)
+            with open(file, "w", encoding="utf-8", newline="\n") as opened:
+                opened.write(json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
+        lines.append(("created" if before is None else "kept" if settings == before else "changed", project.file))
     except BrokenSettings as error:
         sys.exit(f"Nothing was written: the settings are not valid: {error}.")
     if options.only_try:

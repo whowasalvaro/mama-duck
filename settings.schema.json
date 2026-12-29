@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Settings of a project that uses this plugin",
-  "description": "The file .claude/<name of the plugin>.json, in the project's root. Without it the plugin does nothing. Paths are written from the root, with /.",
+  "description": "The file .claude/<name of the plugin>.json, in the project's root. Without it the plugin does nothing. Paths are written from the root, with /, and stay inside the project, links included.",
   "type": "object",
   "required": ["state"],
   "additionalProperties": false,
@@ -10,7 +10,7 @@
     "$schema": { "type": "string" },
     "state": {
       "type": "string", "minLength": 1,
-      "description": "The file that says where the work stands. Every session starts from it, and a cleared session goes on from it."
+      "description": "The file that says where the work stands. Every session starts from it. The sessions that may write it are cleared once they save it, and go on from it."
     },
     "warnAt": {
       "type": "integer", "minimum": 1,
@@ -52,7 +52,7 @@
     },
     "roles": {
       "type": "object",
-      "description": "The roles, by name. A session takes the role whose name is its title.",
+      "description": "The roles, by name. A session takes the role whose name is its title, and loses it with the message «Role: none», so no role is called none.",
       "additionalProperties": {
         "type": "object",
         "required": ["writes"],
@@ -64,7 +64,7 @@
           },
           "writes": {
             "type": "array", "items": { "type": "string", "minLength": 1 },
-            "description": "What it may write, as patterns: notes/** is a folder and all in it, * stops at a /, ! takes away. Its own state file is always included. Files outside the project are not checked."
+            "description": "What it may write, remove and move, as patterns: notes/** is a folder and all in it, * stops at a /, {a,b} is one or the other, ! takes away. Its own state file is always included. Files outside the project are not checked."
           },
           "state": {
             "type": "string", "minLength": 1,

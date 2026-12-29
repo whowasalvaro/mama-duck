@@ -5,7 +5,7 @@
 3. **Make nothing up.** A fact, a figure, a source or a name that you did not find is written as not found.
 4. **Doubts.** If the answer would change the result, ask the session that directs the work, and end your turn. If not, decide, and say so in the report.
 5. **Refused.** If a command or a file is refused, look for no way round it: the report says which one, and what for.
-6. **Leave no traces.** A file that only serves you to work goes inside the project. Delete it, and what the checks leave behind, before you report.
+6. **Leave no traces.** A file that only serves you to work goes where your role may write. Delete it, and what the checks leave behind, before you report.
 
 ## The report
 
