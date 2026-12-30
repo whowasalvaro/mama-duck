@@ -5,6 +5,8 @@
 
 # mama-duck: one session directs, others do the work
 
+> *I'm writing this letter and wishing you well*
+
 A plugin for Claude Code in the desktop app, for work that outgrows one conversation. You talk to one session. It writes the tasks, hands each one to another session, a worker, checks the result and sends back what is wrong. What it must remember stays in files of your project. The name: a mother duck, walking ahead of her ducklings.
 
 For a question or a small edit, ask Claude as usual.
