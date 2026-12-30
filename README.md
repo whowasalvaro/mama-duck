@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo/mama-duck-dark.svg">
+  <img src="logo/mama-duck.svg" width="160" alt="A mother duck looking back at her duckling">
+</picture>
+
 # mama-duck: one session directs, others do the work
 
 A plugin for Claude Code in the desktop app, for work that outgrows one conversation. You talk to one session. It writes the tasks, hands each one to another session, a worker, checks the result and sends back what is wrong. What it must remember stays in files of your project. The name: a mother duck, walking ahead of her ducklings.
