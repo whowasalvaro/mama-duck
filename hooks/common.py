@@ -14,7 +14,7 @@ from pathlib import Path
 PLUGIN = Path(__file__).resolve().parents[1]
 CLEAR_AT = 200_000   # as in clear.js
 NONE = "none"   # `Role: none`: the user takes the role off a session
-KINDS = {"object": (dict, "an object"), "array": (list, "a list"), "string": (str, "a text"), "integer": (int, "a whole number")}
+KINDS = {"object": (dict, "an object"), "array": (list, "a list"), "string": (str, "a text"), "integer": (int, "a whole number"), "boolean": (bool, "true or false")}
 
 
 class BrokenSettings(Exception):
@@ -24,8 +24,10 @@ class BrokenSettings(Exception):
 def fault(value, rule, where="the file"):
     """How a value breaks its rule in settings.schema.json, or None. It knows the keywords that file uses, no others."""
     kind, name = KINDS[rule["type"]]
-    if not isinstance(value, kind) or isinstance(value, bool):
+    if not isinstance(value, kind) or isinstance(value, bool) != (kind is bool):
         return f"{where} must be {name}"
+    if kind is bool:
+        return None
     if kind is int:
         return f"{where} must be {rule['minimum']} or more" if value < rule["minimum"] else None
     if kind is str:
@@ -73,6 +75,26 @@ def pattern(glob):
         return "".join({"**/": "(.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}.get(part, re.escape(part))
                        for part in re.split(r"(\*\*/|\*\*|\*|\?)", glob))
     return "|".join(map(expression, plain(glob)))
+
+
+def matched(globs, path):
+    """Whether one of some patterns names a path, written with / and from where the patterns begin."""
+    return any(re.fullmatch(folded(pattern(glob)), folded(path)) for glob in globs)
+
+
+def may_hold(glob, folder):
+    """Whether a pattern can name something below a folder, by their texts alone."""
+    names = folder.split("/")
+    for parts in (one.split("/") for one in plain(glob)):
+        for part, name in zip(parts, names):
+            if part == "**":
+                return True
+            if not matched([part], name):
+                break
+        else:
+            if len(parts) > len(names):
+                return True
+    return False
 
 
 def folded(path):
@@ -133,7 +155,10 @@ class Project:
         self.committers = ", ".join(filter(None, self.commits)) or "the user"
         self.clear_at = self.settings.get("clearAt", CLEAR_AT)
         self.warn_at = self.settings.get("warnAt", self.clear_at * 3 // 4)
-        for key, names in (("lead", [self.lead] if self.roles else []), ("commits", self.commits if self.roles else [])):
+        # What a pattern of `outside` names is closed with all that it holds: C:/data is C:/data/**.
+        self.outside = {re.sub(r"/*(/\*\*)?$", "", glob.replace(os.sep, "/")) + "/**": names for glob, names in self.settings.get("outside", {}).items()}
+        for key, names in (("lead", [self.lead] if self.roles else []), ("commits", self.commits if self.roles else []),
+                           *((f"outside, {glob},", names) for glob, names in self.outside.items())):
             for name in names:
                 if name not in self.roles:
                     raise BrokenSettings(f"{key} names {name}, which is not one of the roles")
@@ -149,6 +174,11 @@ class Project:
             for glob in rule["writes"]:
                 if re.search(r"(^|/)\.\.(/|$)|^[./]*$", glob.lstrip("!")):
                     raise BrokenSettings(f"roles.{role}.writes: {glob} names nothing in the project")
+        for glob in self.outside:
+            if not re.match(r"[A-Za-z]:/|//[^/]" if os.name == "nt" else "/", glob) or re.search(r"(^|/)\.\.(/|$)", glob):
+                raise BrokenSettings(f"outside: {glob} is not a whole path")
+            if self.within(os.path.normpath(self.start_of(glob))) is not None:
+                raise BrokenSettings(f"outside: {glob} is inside the project, where the `writes` of each role say who may write")
         if self.warn_at > self.clear_at:
             raise BrokenSettings("warnAt is over clearAt")
 
@@ -194,8 +224,26 @@ class Project:
                 [glob[1:] for glob in rule["writes"] if glob.startswith("!")])
 
     def may_write(self, role, relative):
-        given, taken = (any(re.fullmatch(folded(pattern(glob)), folded(relative)) for glob in globs) for globs in self.globs(role))
+        given, taken = (matched(globs, relative) for globs in self.globs(role))
         return given and not taken
+
+    @staticmethod
+    def start_of(glob):
+        """The folder where a pattern of `outside` begins: what goes before its first wildcard."""
+        return re.match(r"[^*?{]*/", glob)[0]
+
+    def shut_to(self, role):
+        """The patterns of `outside` that close something to a role, {pattern: the roles that may}. One that begins in a link is
+        given as the disk has it too."""
+        found = {}
+        for glob, names in self.outside.items():
+            if role not in names:
+                start = self.start_of(glob)
+                real = self.real(start)
+                found[glob] = names
+                if real:   # not on another computer
+                    found[f"{real.replace(os.sep, '/').rstrip('/')}/{glob[len(start):]}"] = names
+        return found
 
     def may_write_all(self, role, folder):
         """Whether the patterns alone tell that a role may write all that a folder holds, whatever it is."""
@@ -213,6 +261,11 @@ class Project:
         if role is None:
             return None
         return self.roles[role].get("state") or (shared if self.may_write(role, shared) else None)
+
+    def limits(self, role):
+        """The tokens from which a session of this role is asked to save its state, and those from which it is cleared."""
+        own = self.roles.get(role, {}).get("clearAt")
+        return (own * 3 // 4, own) if own else (self.warn_at, self.clear_at)
 
     def stamp(self, relative):
         try:

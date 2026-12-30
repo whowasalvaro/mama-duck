@@ -69,22 +69,31 @@ def launching():
     return (PLUGIN / "skills" / "direct" / "references" / f"{place}.md").read_text("utf-8").strip()
 
 
+def workers(project):
+    """The roles that the lead directs, with what it has to know to start their sessions and to clear them; those alike together."""
+    alike = {}
+    for name, rule in project.roles.items():
+        if name != project.lead:
+            known = [f"{key} {rule[key]}" for key in ("model", "effort") if key in rule] + (["own state"] if "state" in rule else [])
+            alike.setdefault(", ".join(known), []).append(f"`{name}`")
+    return "; ".join(", ".join(names) + (f" ({'each: ' if names[1:] else ''}{known})" if known else "") for known, names in alike.items())
+
+
 def briefing(project, role):
     """What the session is told: its role, the rules that the hooks enforce, and the state."""
     settings, folders = project.settings, project.settings.get("folders", {})
     about, duty, duty_file = [], None, None
     if role:
         about.append(f"The role of this session is `{role}`.")
-        others = [f"`{name}`" + (f" (model {rule['model']})" if "model" in rule else "")
-                  for name, rule in project.roles.items() if name != role]
-        about.append(f"It directs the work of the other sessions, in the roles {', '.join(others) or '(none yet)'}." if role == project.lead else
+        about.append(f"It directs the work of the other sessions, in the roles {workers(project) or '(none yet)'}." if role == project.lead else
                      f"The session `{project.lead}` directs the work, and gets one message when a task of this session ends.")
         about.append(f"It may write in: {', '.join(project.roles[role]['writes'])}.")
         if role not in project.commits:
             about.append(f"The git repository is changed only by: {project.committers}.")
         elif "commits" in settings:   # the user's own word: left out, the lead may, but nobody asked for it
-            about.append("The user lets this session commit the project's work when a skill of this plugin says so: "
-                         "do it then, without asking again. Never push.")
+            is_pushed = settings.get("push", False)
+            about.append(f"The user lets this session commit the project's work{', and push it,' if is_pushed else ''} when a skill of this plugin says so: "
+                         f"do it then, without asking again.{'' if is_pushed else ' Never push.'}")
         if "roles" in folders:
             duty_file = f"{folders['roles'].strip('/')}/{role}.md"
             duty = content(project, duty_file)

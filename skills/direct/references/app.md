@@ -11,7 +11,7 @@ Each worker is a session of its own, beside this one, that the user can open.
 - `background`: two or three lines on what the work is for.
 - `initiation: "user_asked"`: the user asked for the work to be done this way.
 - `context: "fresh"` and `use_worktree: false`. In a worktree of its own it would not see the task file, nor find this session.
-- `model`: the role's, in the first lines of this message; if it has none, leave it out.
+- `model` and `effort`: the role's, in the first lines of this message; leave out what it does not have.
 
 Write the id that it returns, `local_…`, in the task file.
 

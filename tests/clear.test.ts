@@ -17,6 +17,8 @@ function world(on: any, { settings = LIMIT as unknown, tokens = 5000, saves = 'S
     startSays: '', // what the start hook of this plugin answers, after its name
     saving: '', // what the hook of PreToolUse has noted, as write.py does: the call that writes the state of this session, and that state
     saves, // the state that this session saves, by its role; null, none
+    role: '', // the role that the start hook has noted
+    tools: [] as string[], // the tools that it gives to Claude
     looked: [] as string[], // the files whose date it asked for
     others: false, // another session writes the state while this one makes its call
   }
@@ -32,6 +34,7 @@ function world(on: any, { settings = LIMIT as unknown, tokens = 5000, saves = 'S
   on('fs.read', (_: any, e: any) => {
     const path = e.path.replaceAll('\\', '/')
     if (path.endsWith('/data/sessions/session-1/saving')) return w.saving ? { value: w.saving } : { deny: 'ENOENT' }
+    if (path.endsWith('/data/sessions/session-1/role')) return w.role ? { value: w.role } : { deny: 'ENOENT' }
     if (settings === null || !path.endsWith(`/project/.claude/${w.name}.json`)) return { deny: 'ENOENT' }
     return { value: typeof settings === 'string' ? settings : JSON.stringify(settings) }
   })
@@ -51,6 +54,11 @@ function world(on: any, { settings = LIMIT as unknown, tokens = 5000, saves = 'S
     w.prompts.push(e.text)
     return { text: e.text }
   })
+  on('tool.register', (_: any, e: any) => {
+    w.tools.push(e.name)
+    return { value: { tool: `mcp__${w.name}__${e.name}` } }
+  })
+  on('session.start', () => ({ cwd: '/project' }))
   on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
   on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
   on('classic.Stop', () => ({}))
@@ -65,15 +73,17 @@ function world(on: any, { settings = LIMIT as unknown, tokens = 5000, saves = 'S
   return w
 }
 
-type Turn = { call?: object | null; running?: unknown[]; reason?: string; agentId?: string; id?: string }
+type Turn = { call?: object | null; running?: unknown[]; reason?: string; agentId?: string; id?: string; ask?: () => string }
 
 const write = (path: string) => ({ tool: 'Write', file_path: path, content: 'x' })
 
-async function playTurn($: any, { call = write('/project/STATE.md'), running = [], reason = 'answer', agentId, id = 't1' }: Turn = {}) {
+async function playTurn($: any, { call = write('/project/STATE.md'), running = [], reason = 'answer', agentId, id = 't1', ask }: Turn = {}) {
   await $.turn.start({ text: 'go', turnId: id })
   if (call) await $.tool.call({ ...call, ...(agentId && { agentId }) })
+  const answer = ask && (await $.tool.call({ tool: ask(), ...(agentId && { agentId }) }))
   await $.classic.Stop({ stop_hook_active: false, background_tasks: running })
   await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: reason === 'aborted', turnId: id, reason })
+  return answer
 }
 
 test('clears and goes on, once the margin is over', async ($, on) => {
@@ -260,4 +270,96 @@ test('clears again when the context has grown back', async ($, on) => {
   await playTurn($, { id: 't3' })
   await w.clock.advance(5000)
   expect(w.calls).toEqual(['clear', 'clear'])
+})
+
+test('a role with a clearAt of its own is cleared at it, and the others at that of all', async ($, on) => {
+  const { lead, research } = ROLES.roles
+  const w = world(on, { settings: { ...ROLES, roles: { lead, research, long: { writes: ['**'], clearAt: 8000 } } } })
+  w.role = 'long'
+  await playTurn($)
+  await w.clock.advance(60_000)
+  expect(w.calls).toEqual([])
+  w.tokens = 8000
+  await playTurn($, { id: 't2' })
+  await w.clock.advance(5000)
+  expect(w.calls).toEqual(['clear'])
+  w.tokens = 300
+  await playTurn($, { call: null, id: 't3' })
+  w.tokens = 5000
+  w.role = 'lead'
+  await playTurn($, { id: 't4' })
+  await w.clock.advance(5000)
+  expect(w.calls).toEqual(['clear', 'clear'])
+})
+
+test('says that the clearAt of a role is not valid', async ($, on) => {
+  const w = world(on, { settings: { ...ROLES, roles: { lead: { writes: ['**'], clearAt: 'late' } } } })
+  await playTurn($)
+  await w.clock.advance(60_000)
+  expect(w.calls).toEqual([])
+  expect(w.toasts[0]).toContain('not valid')
+})
+
+// The tool with which the skill `pause` clears a session of any length.
+const clearTool = (w: { name: string }) => () => `mcp__${w.name}__clear`   // the name is known once the plugin is loaded
+
+test('clears a short session that the user asked to clear, and then waits', async ($, on) => {
+  const w = world(on, { tokens: 300 })
+  const answer = await playTurn($, { ask: clearTool(w) })
+  expect(answer.result).toContain('5 seconds')
+  await w.clock.advance(4999)
+  expect(w.calls).toEqual([])
+  await w.clock.advance(1)
+  expect(w.calls).toEqual(['clear'])
+  expect(w.prompts).toEqual([])
+  await playTurn($, { id: 't2' })
+  await w.clock.advance(60_000)
+  expect(w.calls).toEqual(['clear'])
+})
+
+test('a message cancels the clear that was asked for', async ($, on) => {
+  const w = world(on, { tokens: 300 })
+  await playTurn($, { ask: clearTool(w) })
+  await $.prompt.submit({ text: 'wait', wait: false, origin: { kind: 'composer' } } as any)
+  await w.clock.advance(60_000)
+  expect(w.calls).toEqual([])
+})
+
+for (const [why, setup, turn] of [
+  ['that did not save its state in the turn', {}, { call: null }],
+  ['without a role, where there are roles', { settings: ROLES, saves: null }, {}],
+  ['for a subagent', {}, { agentId: 'a1' }],
+  ['in a project without the settings file', { settings: null }, {}],
+] as [string, Parameters<typeof world>[1], Turn][]) {
+  test(`does not clear a session ${why}, and says so to Claude`, async ($, on) => {
+    const w = world(on, { tokens: 300, ...setup })
+    const answer = await playTurn($, { ...turn, ask: clearTool(w) })
+    expect(answer.deny).toContain('Not cleared')
+    await w.clock.advance(60_000)
+    expect(w.calls).toEqual([])
+  })
+}
+
+test('tells the user when the clear that was asked for cannot be', async ($, on) => {
+  const w = world(on, { tokens: 300 })
+  await playTurn($, { ask: clearTool(w), running: [{ id: 'b1', type: 'shell', status: 'running', description: 'sleep' }] })
+  await w.clock.advance(60_000)
+  expect(w.calls).toEqual([])
+  expect(w.toasts[0]).toContain('not cleared')
+})
+
+test('gives the tool once, from the start, and only in a project that is prepared', async ($, on) => {
+  const w = world(on)
+  await $.session.start({ cwd: '/project' } as any)
+  expect(w.tools).toEqual(['clear'])
+  await playTurn($)
+  await playTurn($, { id: 't2' })
+  expect(w.tools).toEqual(['clear'])
+})
+
+test('gives no tool in a project without the settings file', async ($, on) => {
+  const w = world(on, { settings: null })
+  await $.session.start({ cwd: '/project' } as any)
+  await playTurn($)
+  expect(w.tools).toEqual([])
 })

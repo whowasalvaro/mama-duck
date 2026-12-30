@@ -52,8 +52,8 @@ def change_order(event, project, state_file):
     if is_theirs and path.exists() and SECTION.search(path.read_text("utf-8", "replace")):
         if event["from_user"] == "perhaps":
             return (f"A usage limit had stopped this session. If the user wrote this message, the order to work while they are away is "
-                    f"over: take its section out of {state_file} and answer them. If it only tells you to go on, sent by the app, it holds.")
+                    f"over: take its section out of {state_file}, delete its alarm and answer them. If it only tells you to go on, sent by the app, it holds.")
         rewrite(path, without_order)
         return (f"The user has written: the order to work while they were away is over, and out of {state_file}. Answer them, "
-                "and ask them again what is theirs to decide.")
+                "and ask them again what is theirs to decide. If its alarm is still set (`CronList`), delete it.")
     return None

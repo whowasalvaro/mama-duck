@@ -5,7 +5,7 @@
   "type": "object",
   "required": ["state"],
   "additionalProperties": false,
-  "dependentRequired": { "roles": ["lead"], "lead": ["roles"], "commits": ["roles"] },
+  "dependentRequired": { "roles": ["lead"], "lead": ["roles"], "commits": ["roles"], "push": ["commits"], "outside": ["roles"] },
   "properties": {
     "$schema": { "type": "string" },
     "state": {
@@ -50,6 +50,15 @@
       "type": "array", "items": { "type": "string", "minLength": 1 },
       "description": "The roles that may change the git repository, and that the user lets commit without asking again. Empty, none. Left out, only the lead, which asks first."
     },
+    "push": {
+      "type": "boolean",
+      "description": "true: those roles also push what they commit, without asking again. Left out, they are told never to push."
+    },
+    "outside": {
+      "type": "object",
+      "description": "Folders out of the project that only some roles may change: for each pattern, a whole path such as C:/data/** or /srv/data/**, the roles that may. An empty list closes it to every role. If a path matches several patterns, each has to name the role.",
+      "additionalProperties": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+    },
     "roles": {
       "type": "object",
       "description": "The roles, by name. A session takes the role whose name is its title, and loses it with the message «Role: none», so no role is called none.",
@@ -62,9 +71,17 @@
             "type": "string", "minLength": 1,
             "description": "The model its sessions are started with, such as sonnet."
           },
+          "effort": {
+            "type": "string", "minLength": 1,
+            "description": "The reasoning effort its sessions are started with: low, medium, high, xhigh or max. The app gives no more than that of the session that directs, which is also what it gives if this is left out."
+          },
+          "clearAt": {
+            "type": "integer", "minimum": 1,
+            "description": "Tokens at which its sessions are cleared, in place of the clearAt of all. They are asked to save at three quarters of it."
+          },
           "writes": {
             "type": "array", "items": { "type": "string", "minLength": 1 },
-            "description": "What it may write, remove and move, as patterns: notes/** is a folder and all in it, * stops at a /, {a,b} is one or the other, ! takes away. Its own state file is always included. Files outside the project are not checked."
+            "description": "What it may write, remove and move, as patterns: notes/** is a folder and all in it, * stops at a /, {a,b} is one or the other, ! takes away. Its own state file is always included. Outside the project it may write anywhere but where `outside` closes it."
           },
           "state": {
             "type": "string", "minLength": 1,

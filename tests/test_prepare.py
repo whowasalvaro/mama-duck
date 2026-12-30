@@ -160,7 +160,8 @@ class Prepare(unittest.TestCase):
     def test_a_role_that_the_user_accepted_is_added_and_the_rest_stays(self):
         self.prepare("--model", "research=haiku")
         file = self.root / f".claude/{NAME}.json"
-        file.write_text(json.dumps({**json.loads(file.read_text("utf-8")), "clearAt": 90000, "language": "Spanish"}), "utf-8")
+        file.write_text(json.dumps({**json.loads(file.read_text("utf-8")), "clearAt": 90000, "language": "Spanish", "push": True,
+                                    "outside": {f"{self.root.resolve().parent.as_posix()}/elsewhere/**": ["build"]}}), "utf-8")
         before, held = json.loads(file.read_text("utf-8")), self.held()
         new = ["--role", "guides: docs/**, *.{md,txt}", "--does", "guides: Keeps the guides.", "--model", "guides=haiku"]
         said = subprocess.run([sys.executable, "-B", str(SCRIPT), "--try", str(self.root), *new], capture_output=True, text=True, encoding="utf-8").stdout
@@ -180,10 +181,15 @@ class Prepare(unittest.TestCase):
 
     def test_a_role_that_there_is_is_changed(self):
         self.prepare("--model", "build=haiku")
+        file = self.root / f".claude/{NAME}.json"
+        settings = json.loads(file.read_text("utf-8"))
+        settings["roles"]["build"].update(effort="high", clearAt=300_000)   # written by hand
+        file.write_text(json.dumps(settings), "utf-8")
         done = self.prepare("--commits", "mama", "build", roles=["--role", "build: src/**, work/**", "--role", "mama: README.md"])
         self.assertEqual(done.returncode, 0, done.stderr)
         project = Project(self.root)
         self.assertEqual((project.roles["build"]["model"], project.commits, list(project.roles)), ("haiku", ["mama", "build"], ["mama", "research", "build"]))
+        self.assertEqual((project.roles["build"]["effort"], project.limits("build")), ("high", (225_000, 300_000)))
         for role, yes, no in (("build", ("src/a.py", "work/tasks/1.md"), ("README.md", "work/state.md", "work/roles/mama.md", f".claude/{NAME}.json")),
                               ("mama", ("README.md", "work/state.md", "work/roles/mama.md"), ("src/a.py", f".claude/{NAME}.json"))):
             self.assertEqual([[project.may_write(role, file) for file in files] for files in (yes, no)], [[True] * len(yes), [False] * len(no)], role)

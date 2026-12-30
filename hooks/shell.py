@@ -785,6 +785,7 @@ class Walk:
         self.names, self.paths, self.repositories = {}, [], []
         self.taken, self.placed, self.unsure = [], [], []   # what goes; (source, where it is put); what goes and cannot be told
         self.put_back = []   # what git removes or puts back as it was, .git itself left out
+        self.swept = []   # (folder, what) of each git command that puts in a commit whatever has changed, and not files that it names
         self.listed = {}   # what `find` or Get-ChildItem would list, looked for only if something is done to it
         self.is_fed, self.until = False, time.monotonic() + (SECONDS if seconds is None else seconds)
         self.home, self.is_vague, self.is_found = folder, False, False
@@ -954,7 +955,7 @@ class Walk:
         elif program == "git":
             folder, sub, rest, is_change = git_change([(self.expand(arg) or [arg])[0] for arg in args])
             if is_change:
-                self.git(self.path(folder) if folder else self.folder, sub, rest)
+                self.git(self.path(folder) if folder else self.folder, sub, rest, args[len(args) - len(rest):])
         elif program == "gh":
             change = gh_change([(self.expand(arg) or [arg])[0] for arg in args])
             if change:
@@ -1061,10 +1062,13 @@ class Walk:
         if names and ("-d" in args or not any(self.near(os.path.isdir, path) for name in names for path in self.places(name))):
             self.listed["{}"] = [text for name in names for text in self.held(name)], []   # ls *.log | xargs rm
 
-    def git(self, folder, sub, args):
+    def git(self, folder, sub, args, words):
+        """`words`: the arguments before their variables are filled in, since each may stand for several."""
         self.repositories.append((folder, f"git {sub}"))
         paths, is_whole = git_takes(sub, args)
         before, self.folder = self.folder, folder
+        swept = self.sweeps(sub, [text for word in words for text in self.expand(word) or [word]])
+        self.swept += [(folder, f"git {sub} {swept}")] if swept else []
         if is_whole:
             up = folder
             while not self.near(os.path.lexists, os.path.join(up, ".git")) and os.path.dirname(up) != up:
@@ -1075,6 +1079,26 @@ class Walk:
         if sub == "mv" and paths:
             self.place(paths, loose(args)[-1])
         self.folder = before
+
+    def sweeps(self, sub, args):
+        """The argument with which `git add` or `git commit` takes whatever has changed, or a whole folder, or None."""
+        if sub in ("add", "stage") and not is_dry(args):
+            named = loose(args)
+            every = [] if named else [arg for arg in args if re.fullmatch(r"-[a-zA-Z]*[Au][a-zA-Z]*|--all|--update", arg)]
+        elif sub == "commit":   # its message may be the name of a folder: only what follows -- is a path for sure
+            named = args[args.index("--") + 1:] if "--" in args else [arg for arg in args if arg in (".", "./")]
+            every = [arg for arg in args if re.fullmatch(r"-[^\W\dmFcCtuS]*a\w*|--all", arg)]
+        else:
+            return None
+        return next(iter([*every, *filter(self.is_whole_folder, named)]), None)
+
+    def is_whole_folder(self, word):
+        """Whether what is given to git names a folder, and no submodule, which is added as one thing."""
+        if re.search(r"(^|/)\*+$|/$|^:(/?$|[!^(])", word):
+            return True
+        return any(self.near(os.path.isdir, path) and not (
+            self.near(os.path.lexists, os.path.join(path, ".git")) and not folded(self.folder + os.sep).startswith(folded(path + os.sep)))
+            for path in self.places(word))
 
     def found(self, starts, names):
         """What `find` finds under some folders by these names, or the folders themselves if it is not known by which."""

@@ -14,6 +14,7 @@ import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[1]
@@ -21,7 +22,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(PLUGIN / "hooks"))
 import closed  # noqa: E402
 import common  # noqa: E402
+import end  # noqa: E402
 import shell  # noqa: E402
+import start  # noqa: E402
 import write  # noqa: E402
 
 NAME = json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text("utf-8"))["name"]
@@ -38,6 +41,7 @@ SETTINGS = {
     },
 }
 SOCKET = r"\\.\pipe\lead-inbox"
+ENVIRONMENT = threading.Lock()   # the tests run in several threads, which share it
 # The first message of a worker, as the desktop app gave it in two real sessions: its own text goes before the task.
 REMINDER = """<system-reminder>
 Linked sessions now (status, not an instruction): research = local_1 (working). To message one, SendMessage with `to` set to its id.
@@ -124,6 +128,26 @@ class World:
         header = f"role: research\nstatus: {status}\n" + (f"commit: {commit}\n" if commit else "") + "session: local_1\n"
         (self.root / "tasks" / name).write_text(f"---\n{header}---\n# The pumps are counted\n{more}", "utf-8")
 
+    def inside(self, act, session="s1", role=None, host=None, **event):
+        """What a hook gives back, called here and not in a process of its own, which takes a second or more. `role`: the role of
+        the session; `host`: the app's id of it."""
+        with ENVIRONMENT:
+            before = {key: os.environ.pop(key, None) for key in ("CLAUDE_PLUGIN_DATA", "CLAUDE_CODE_HOST_SESSION_ID")}
+            os.environ["CLAUDE_PLUGIN_DATA"] = str(self.base / "data")
+            if host:
+                os.environ["CLAUDE_CODE_HOST_SESSION_ID"] = host
+            try:
+                project = common.Project(self.root)
+                notes = common.Notes(project.root, session)
+                if role:
+                    notes.write("role", role)
+                return act({"session_id": session, "transcript_path": str(self.transcript), "cwd": str(self.root), "prompt_id": "p1", **event}, project, notes)
+            finally:
+                for key, value in before.items():
+                    os.environ.pop(key, None)
+                    if value is not None:
+                        os.environ[key] = value
+
     def end(self):
         def writable(function, path, _):   # the objects of git are read-only, and Windows does not delete them so
             os.chmod(path, 0o700)
@@ -147,7 +171,7 @@ class Start(Case):
                 self.assertIn(part, text, source)
             self.assertIn("states/research.md, which is empty or does not exist yet", text)
         text = w.briefing("lead", "s0")
-        self.assertIn("It directs the work of the other sessions, in the roles `research` (model sonnet), `builder`, `reader`.", text)
+        self.assertIn("It directs the work of the other sessions, in the roles `research` (model sonnet, own state); `builder`, `reader`.", text)
         self.assertIn("The pump is señal 7.", text)
         self.assertIn("roles/lead.md, which does not exist yet", text)
 
@@ -251,6 +275,27 @@ class Start(Case):
         nobody = self.world({**SETTINGS, "commits": []})
         nobody.start("lead")
         self.assertIn("it is changed by: the user", str(nobody.tool("Bash", command="git commit -m x")))
+
+    def told(self, w, role):
+        """What a session of a role is told at its start."""
+        return w.inside(start.act, role, hook_event_name="SessionStart", source="startup", session_title=role)["hookSpecificOutput"]["additionalContext"]
+
+    def test_who_commits_is_told_to_push_only_if_the_user_said_so(self):
+        for more, says in (({}, False), ({"push": False}, False), ({"push": True}, True)):
+            w = self.world({**SETTINGS, "commits": ["lead", "builder"], **more})
+            for role in ("lead", "builder"):
+                text = self.told(w, role)
+                self.assertEqual(("and push it" in text, "Never push." in text), (says, not says), (more, role))
+            text = self.told(w, "research")
+            self.assertNotIn("push", text, "a role that does not commit")
+
+    def test_the_session_that_directs_is_told_the_effort_of_each_role(self):
+        strong = {"writes": ["src/**"], "model": "opus", "effort": "xhigh"}
+        roles = {**SETTINGS["roles"], "builder": strong, "reader": {"writes": [], "effort": "low"}, "tester": strong}
+        text = self.told(self.world({**SETTINGS, "roles": roles}), "lead")
+        self.assertIn("`research` (model sonnet, own state); `builder`, `tester` (each: model opus, effort xhigh); `reader` (effort low).", text)
+        for place in ("app", "terminal"):
+            self.assertIn("effort", (PLUGIN / f"skills/direct/references/{place}.md").read_text("utf-8"))
 
     def test_the_session_where_the_user_runs_the_directing_skill_directs(self):
         w = self.world()
@@ -429,7 +474,15 @@ class Settings(Case):
                 ({**SETTINGS, "clearat": 5}, "clearat"), ({**SETTINGS, "clearAt": "200k"}, "clearAt must be a whole number"),
                 ({**SETTINGS, "roles": {**SETTINGS["roles"], "research": {**role, "writes": "notes"}}}, "roles.research.writes must be a list"),
                 ({**SETTINGS, "lead": "boss"}, "boss"), ({**SETTINGS, "commits": ["leed"]}, "leed"),
-                ({"state": "S.md", "roles": SETTINGS["roles"]}, "lacks lead"), ({**SETTINGS, "warnAt": 3000}, "warnAt is over")):
+                ({"state": "S.md", "roles": SETTINGS["roles"]}, "lacks lead"), ({**SETTINGS, "warnAt": 3000}, "warnAt is over"),
+                ({**SETTINGS, "commits": [], "push": "yes"}, "push must be true or false"), ({**SETTINGS, "commits": [], "push": 1}, "push must be true or false"),
+                ({**SETTINGS, "push": True}, "lacks commits"), ({"state": "S.md", "outside": {}}, "lacks roles"),
+                ({**SETTINGS, "roles": {**SETTINGS["roles"], "research": {**role, "clearAt": 0}}}, "roles.research.clearAt must be 1 or more"),
+                ({**SETTINGS, "roles": {**SETTINGS["roles"], "research": {**role, "effort": 3}}}, "roles.research.effort must be a text"),
+                ({**SETTINGS, "outside": {"/srv/x/**" if os.name != "nt" else "C:/x/**": ["leed"]}}, "leed, which is not one of the roles"),
+                ({**SETTINGS, "outside": {"x/**": []}}, "x/\\*\\* is not a whole path"), ({**SETTINGS, "outside": {"~/x/**": []}}, "is not a whole path"),
+                ({**SETTINGS, "outside": {"/srv/../x" if os.name != "nt" else "C:/srv/../x": []}}, "is not a whole path"),
+                ({**SETTINGS, "outside": {"/srv/x/**" if os.name != "nt" else "C:/x/**": "lead"}}, "must be a list")):
             with self.subTest(why), self.assertRaisesRegex(common.BrokenSettings, why):
                 common.Project(self.world(broken).root)
 
@@ -458,6 +511,13 @@ class Settings(Case):
             self.assertNotIn("the secret", str(said))
             self.assertIsNone(w.hook("UserPromptSubmit", bad[:2], prompt=f"/{NAME}:ooo", session_title="lead", from_user=True), "said once")
             self.assertEqual((w.base / "outside.md").read_text("utf-8"), "the secret of another project")
+
+    def test_what_outside_closes_is_not_in_the_project(self):
+        w = self.world()
+        for glob in (f"{w.root.as_posix()}/notes/**", f"{w.root.as_posix()}/*.md"):
+            w.file.write_text(json.dumps({**SETTINGS, "outside": {glob: []}}), "utf-8")
+            with self.assertRaisesRegex(common.BrokenSettings, "is inside the project"):
+                common.Project(w.root)
 
     def test_a_link_that_stays_in_the_project_is_good(self):
         w = self.world({**SETTINGS, "state": "linked/state.md"})
@@ -524,6 +584,19 @@ class End(Case):
         self.assertIn("goes on from STATE.md alone", w.stop(prompt_id="p3"))
         self.assertEqual(w.stop(prompt_id="p3", stop_hook_active=True), "")
         self.assertIn("STATE.md", w.stop(prompt_id="p4"), "a new turn, still not saved")
+
+    def test_a_role_with_a_clear_at_of_its_own_is_asked_at_three_quarters_of_it(self):
+        roles = {**SETTINGS["roles"], "builder": {"writes": ["**"], "clearAt": 8000}}
+        w = self.world({**SETTINGS, "roles": roles})
+        asked = []
+        for tokens in (5999, 6000, 8000):
+            w.held(tokens)
+            asked.append(str(w.inside(end.act, "s1", "builder", hook_event_name="Stop", prompt_id=f"p{tokens}")))
+        self.assertEqual(asked[0], "None", "over the clearAt of the others")
+        self.assertIn("at 8000 it is cleared", asked[1])
+        self.assertIn("it is cleared once its state is saved", asked[2])
+        w.held(2000)
+        self.assertIn("it is cleared once its state is saved", str(w.inside(end.act, "s0", "lead", hook_event_name="Stop")))
 
     def test_does_not_ask_when_this_turn_saved_the_state(self):
         w = self.world()
@@ -717,6 +790,75 @@ class End(Case):
             w.task("001-count.md", "done")
             self.assertEqual("001-count.md" in w.stop(), is_asked, why)
 
+    def test_who_may_push_is_asked_to(self):
+        for more, says, says_not in (({}, "never push", "push it"), ({"push": True}, "and push it", "never push")):
+            w = self.committing({**SETTINGS, "commits": ["lead"], **more})
+            w.task("001-count.md", "done")
+            asked = str(w.inside(end.act, "s1", hook_event_name="Stop"))
+            self.assertIn(says, asked)
+            self.assertNotIn(says_not, asked)
+
+    REPORT = "\n## Report\n\nResult: done\n"
+
+    def called(self, name, at, command):
+        """A call of a transcript and its answer, some seconds from now."""
+        when = datetime.fromtimestamp(time.time() + at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+        return ({"type": "assistant", "timestamp": when, "message": {"content": [{"type": "tool_use", "id": name, "name": "Read", "input": {"file_path": command}}]}},
+                {"type": "user", "timestamp": when, "message": {"content": [{"type": "tool_result", "tool_use_id": name, "content": "x"}]}})
+
+    def test_a_report_that_the_session_that_directs_has_not_read_is_asked_for_once(self):
+        w = self.world()
+
+        def stop(session="s0", role="lead", **more):
+            return str(w.inside(end.act, session, role, hook_event_name="Stop", **more))
+        w.task("001-count.md", "running")
+        w.task("002-paint.md", "open", self.REPORT)
+        w.task("003-dig.md", "done", self.REPORT)
+        w.task("004-lift.md", "running", "\nThe worker adds «## Report».\n\n## Report\n")
+        self.assertEqual(stop(), "None", "none under way has a report")
+        w.task("001-count.md", "running", self.REPORT)
+        self.assertEqual(stop("s1", "research"), "None", "a worker")
+        self.assertEqual(stop(background_tasks=[{"id": "b1"}]), "None", "something runs")
+        asked = stop()
+        self.assertIn("001-count.md", asked)
+        for other in ("002", "003", "004"):
+            self.assertNotIn(other, asked)
+        self.assertEqual(stop(), "None", "asked once")
+        self.assertEqual(stop("s9"), "None", "nor after a clear")
+        w.task("001-count.md", "running", self.REPORT + "More.\n")
+        self.assertIn("001-count.md", stop("s9"), "written again")
+
+    def test_a_report_that_was_read_is_not_asked_for(self):
+        for why, at, file, is_asked in (("read after it was written", 60, "tasks/001-count.md", False), ("read before", -60, "tasks/001-count.md", True), ("another file", 60, "tasks/002-paint.md", True)):
+            w = self.world()
+            w.task("001-count.md", "running", self.REPORT)
+            w.held(10, *self.called("t1", at, file))
+            self.assertEqual("001-count.md" in str(w.inside(end.act, "s0", "lead", hook_event_name="Stop")), is_asked, why)
+            w.held(10)
+            self.assertIsNone(w.inside(end.act, "s9", "lead", hook_event_name="Stop"), "known after a clear")
+
+    def test_no_report_is_asked_for_while_its_worker_is_in_its_turn(self):
+        w, file = self.world(), "tasks/001-count.md"
+        w.task("001-count.md", "running", self.REPORT)
+        w.inside(lambda event, project, notes: notes.write("owes"), "local_1")   # as the start hook notes it when a task comes
+
+        def stop():
+            return str(w.inside(end.act, "s0", "lead", hook_event_name="Stop"))
+        self.assertEqual(stop(), "None")
+        long_ago = time.time() - end.QUIET - 60
+        os.utime(w.root / file, (long_ago, long_ago))
+        self.assertIn("001-count.md", stop(), "it was cut off, or its message was held")
+
+    def test_a_session_that_is_to_save_its_state_is_asked_for_the_report_later(self):
+        w = self.world()
+        w.task("001-count.md", "running", self.REPORT)
+        w.held(2000)
+        asked = str(w.inside(end.act, "s0", "lead", hook_event_name="Stop"))
+        self.assertIn("STATE.md", asked)
+        self.assertNotIn("001-count.md", asked)
+        w.held(10)
+        self.assertIn("001-count.md", str(w.inside(end.act, "s9", "lead", hook_event_name="Stop")))
+
     def test_both_requests_come_in_one_stop(self):
         w = self.world()
         w.lead_and_worker()
@@ -804,9 +946,6 @@ ALLOWED = {
     ("builder", "Bash"): ["echo x > src/a.py", "echo x > README.md", "rm -r build", "git diff"],
     ("lead", "Bash"): ["git commit -m x", "git push", "echo x > memory/state.md", "gh pr merge 3"],
 }
-
-ENVIRONMENT = threading.Lock()   # the tests run in several threads, which share it
-
 
 class Write(Case):
     def refusals(self, w, role, tool, commands):
@@ -937,7 +1076,7 @@ STAYS = {   # `code` may do these
 }
 BY_GIT = ["git rm -r work", "git rm work/state.md", "git mv work old", "git clean -fdx", "git clean -fd work", "git restore work/state.md", "git restore .", "git checkout -- work/state.md", "git checkout HEAD work/state.md",
           "git checkout .", "git reset --hard", "git stash", "git stash push -u", "git -C work rm state.md", "cd work && git restore state.md"]
-BY_GIT_ALLOWED = ["git add work/state.md", "git commit -am x", "git rm src/a.py", "git rm --cached work/state.md", "git mv src/a.py src/b.py", "git clean -fd src", "git clean -nd", "git restore src/a.py", "git restore --staged work/state.md",
+BY_GIT_ALLOWED = ["git add work/state.md", "git commit -m x", "git rm src/a.py", "git rm --cached work/state.md", "git mv src/a.py src/b.py", "git clean -fd src", "git clean -nd", "git restore src/a.py", "git restore --staged work/state.md",
                   "git checkout main", "git checkout -b work2", "git switch main", "git reset", "git stash list", "git push"]
 
 
@@ -986,6 +1125,23 @@ class Taken(Case):
         w.file.write_text(json.dumps({**CODER, "commits": ["lead", "keeper", "free"]}), "utf-8")
         self.assertEqual(self.refusals(w, "free", "Bash", [*BY_GIT, *BY_GIT_ALLOWED]), [], "a role that may write everything, and commit")
         self.assertEqual(self.refusals(w, "code", "Bash", ["rm -rf .git", "echo x > .git/HEAD"]), ["rm -rf .git", "echo x > .git/HEAD"], "nor the repository, a role that may not commit")
+
+    def test_a_role_that_commits_names_each_file(self):
+        w = self.world()
+        w.git("init", "-q")
+        (w.root / "sub/.git").mkdir(parents=True)   # a submodule, which is added as one thing
+        w.file.write_text(json.dumps({**CODER, "commits": ["lead", "free"]}), "utf-8")
+        for role in ("lead", "free"):
+            refused = self.refusals(w, role, "Bash", SWEEPS)
+            self.assertEqual([command for command in SWEEPS if command not in refused], [], f"{role}: these passed")
+            self.assertEqual(self.refusals(w, role, "Bash", NAMES_THEM), [], f"{role}: these were refused")
+            self.assertEqual(self.refusals(w, role, "PowerShell", ["git add -A", 'git commit -am "x"', "git add src/a.py"]), ["git add -A", 'git commit -am "x"'])
+        reason = str(w.inside(write.act, "lead", tool_name="Bash", tool_input={"command": "git add src/a.py && git add ."}))
+        self.assertIn("`git add .`", reason)
+        self.assertIn("Name each file", reason)
+        self.assertIsNone(w.inside(write.act, "nobody", tool_name="Bash", tool_input={"command": "git add -A"}), "a session without a role is the user's")
+        w.file.write_text(json.dumps({"state": "work/state.md"}), "utf-8")
+        self.assertIsNone(w.inside(write.act, "lead", tool_name="Bash", tool_input={"command": "git add -A"}), "a project without roles")
 
     def test_a_folder_too_large_to_look_into_is_not_told(self):
         w = self.world()
@@ -1048,7 +1204,8 @@ class Taken(Case):
         self.assertIn("`lead`", str(w.tool("Bash", "code", command=ways["Bash"][0])))
 
     def test_no_hook_opens_a_path_of_another_computer(self):
-        w, opened = self.world(), []
+        far_too = {"outside": {"//host.invalid/share/**": [], "//host.invalid/other/deep/**": []}} if os.name == "nt" else {}
+        w, opened = self.world({**CODER, **far_too}), []
         for role in ("code", "free"):
             w.start(role, role)
         project = common.Project(w.root)
@@ -1073,7 +1230,9 @@ class Taken(Case):
             for tool, texts in commands.items():
                 for command in texts:
                     walk = shell.changes(command, str(w.root), tool == "PowerShell")
-                    write.beyond(project, "code", walk)
+                    refused, _ = write.beyond(project, "code", walk)
+                    if far_too and re.search("^(echo|mv|rm|Set|Remove)", command):
+                        self.assertTrue(any("host.invalid" in path for path in refused), f"closed by its text alone: {command}")
                     [project.inside(folder) for folder, _ in walk.repositories]
                     closed.secrets_shown(tool, {"command": command}, str(w.root))
             for path in ("//host.invalid/share/.env", r"\\host.invalid\share\a.md"):
@@ -1101,6 +1260,108 @@ class Taken(Case):
         self.assertIn("the user has accepted", reason)
         self.assertNotIn("tell `lead`", reason)
         self.assertIsNone(w.tool("Bash", command=f'python3 "{(PLUGIN / "skills/prepare/scripts/prepare.py").as_posix()}" "{w.root.as_posix()}" --role "guides: docs/**" --does "guides: x"'))
+
+
+# Out of the project: {shared}, closed to every role; {clone}, open to `builder`; {home}, where every folder `memory` is open to `lead`.
+SHUT = {
+    ("builder", "Bash"): ["cp notes/a.md '{shared}/support/'", "rm -rf '{shared}'", "rm -rf '{base}/shared drive'", "mv '{base}/shared drive' /tmp/x", "cd '{shared}' && touch a.md", "echo x > '{home}/one/memory/a.md'",
+                          "rm -rf '{home}/one'", "rm -rf '{home}'", "cp -r notes/backup/. '{home}/one'", "cp -r notes/backup/memory '{home}/one'", "D='{shared}'; rm -r \"$D\"", "rsync -a notes/ '{shared}/'",
+                          HERE.format("from pathlib import Path\nPath('{shared}/a.md').write_text('x')")],
+    ("lead", "Bash"): ["bash -c \"cp a '{shared}/'\"", "cp notes/m.md '{shared}/letters/old.md'", "echo mended >> '{shared}/letters/old.md'", "rm '{shared}/letters/old.md'", "cp m.md '{shared}/letters/new.md'",
+                       "git -C '{clone}' commit -m x", "git -C '{clone}' pull", "cd '{clone}' && gh pr create", "echo x > '{clone}/README.md'", "rm -rf $NOT_SET_HERE"],
+    ("lead", "PowerShell"): ["Set-Content -Path '{shared}/letters/old.md' -Value x", r"Copy-Item m.md '{shared\}\letters\old.md'", r"[IO.File]::Delete('{shared\}\letters\old.md')"],
+    ("builder", "PowerShell"): [r"Remove-Item '{shared\}\letters\old.md'"],
+    ("research", "Bash"): ["git -C '{clone}' checkout -b x", "cd '{clone}/src' && git add a.py"],
+}
+OPEN = {
+    ("builder", "Bash"): ["echo x > '{clone}/README.md'", "cd '{clone}' && git commit -m x", "git -C '{clone}' push origin topic", "cp '{shared}/letters/old.md' notes/", "cat '{shared}/letters/old.md' > notes/a.md", "ls '{shared}'",
+                          "echo x > '{base}/elsewhere.md'", "rm -rf '{base}/shared drive/pumps-old'", "rm -rf '{home}/one/notes'", "rm -rf '{home}/two'", "cp -r notes/backup/memory /tmp/x"],
+    ("lead", "Bash"): ["echo x > '{home}/one/memory/a.md'", "git -C '{clone}' log -1", "git -C '{clone}' fetch origin", "grep -r pump '{clone}' > notes/a.md"],
+    ("lead", "PowerShell"): [r"Get-Content '{shared\}\letters\old.md'"],
+}
+
+
+class Outside(Case):
+    """What `outside` closes out of the project."""
+
+    def world(self):
+        w = super().world()
+        self.places = {"base": w.base, "shared": w.base / "shared drive/pumps", "clone": w.base / "clone", "home": w.base / "home/projects"}
+        for file in ("shared drive/pumps/letters/old.md", "shared drive/pumps-old/a.md", "clone/src/a.py", "home/projects/one/memory/a.md", "home/projects/one/notes/a.md", "home/projects/two/a.md",
+                     "my project/notes/backup/memory/a.md"):
+            (w.base / file).parent.mkdir(parents=True, exist_ok=True)
+            (w.base / file).write_text("pump", "utf-8")
+        outside = {f"{self.places['shared'].as_posix()}/**": [], self.places["clone"].as_posix(): ["builder"], f"{self.places['home'].as_posix()}/*/memory/**": ["lead"]}
+        self.settings = {**SETTINGS, "outside": outside}
+        w.file.write_text(json.dumps(self.settings), "utf-8")
+        return w
+
+    def filled(self, command):
+        """A command with the places of this world: in Bash as Git Bash writes them, /c/..., and with \\ if it asks so."""
+        for name, path in self.places.items():
+            text = path.as_posix()
+            command = command.replace(f"{{{name}\\}}", str(path)).replace(f"{{{name}}}", re.sub(r"^([A-Za-z]):", lambda drive: f"/{drive[1].lower()}", text) if self.is_bash and os.name == "nt" else text)
+        return command
+
+    def verdicts(self, w, cases):
+        """{(role, tool): the commands that are refused}, of some cases."""
+        found = {}
+        for (role, tool), commands in cases.items():
+            self.is_bash = tool == "Bash"
+            found[role, tool] = [command for command in commands if w.inside(
+                write.act, role, role, tool_name=tool, tool_input={"command": self.filled(command)})]
+        return found
+
+    def test_what_is_closed_is_changed_only_by_the_roles_that_it_names(self):
+        w = self.world()
+        self.assertEqual(self.verdicts(w, SHUT), SHUT, "what is not there passed")
+        self.assertEqual(self.verdicts(w, OPEN), {key: [] for key in OPEN}, "these were refused")
+
+    def test_the_tools_that_write_a_file(self):
+        w = self.world()
+        for role, place, is_refused in (("research", self.places["clone"] / "README.md", True), ("builder", self.places["clone"] / "README.md", False), ("research", self.places["home"] / "one/memory/MEMORY.md", True),
+                                        ("lead", self.places["home"] / "one/memory/MEMORY.md", False), ("lead", self.places["shared"] / "new/a.md", True), ("lead", self.places["base"] / "a.md", False)):
+            answer = w.inside(write.act, role, role, tool_name="Write", tool_input={"file_path": str(place)})
+            self.assertEqual(answer is not None, is_refused, (role, place))
+        self.assertIsNone(w.inside(write.act, "none", tool_name="Write", tool_input={"file_path": str(self.places["shared"] / "a.md")}), "a session without a role is the user's")
+
+    def test_the_reason_says_who_may(self):
+        w = self.world()
+        self.is_bash = True
+        for role, command, parts in (("research", "touch '{clone}/a.md'", ("opens it to builder", "clone/a.md", "Tell `lead`", "`outside`")), ("lead", "touch '{shared}/a.md'", ("opens it to nobody", "Tell the user"))):
+            reason = w.inside(write.act, role, role, tool_name="Bash", tool_input={"command": self.filled(command)})["hookSpecificOutput"]["permissionDecisionReason"]
+            for part in parts:
+                self.assertIn(part, reason)
+
+    def test_no_link_leads_there(self):
+        w = self.world()
+        link, target = w.root / "notes/link", self.places["shared"]
+        far, named = w.base / "by link", w.base / "real place"
+        named.mkdir()
+        for place, to in ((link, target), (far, named)):
+            if os.name == "nt":
+                subprocess.run(["cmd", "/c", "mklink", "/J", str(place), str(to)], check=True, capture_output=True)
+                self.addCleanup(os.rmdir, place)
+            else:
+                os.symlink(to, place)
+        w.file.write_text(json.dumps({**self.settings, "outside": {**self.settings["outside"], f"{far.as_posix()}/**": []}}), "utf-8")
+        for path in (link / "a.md", far / "a.md", named / "a.md"):
+            self.assertIsNotNone(w.inside(write.act, "lead", "lead", tool_name="Write", tool_input={"file_path": str(path)}), path)
+        self.assertIsNone(w.inside(write.act, "lead", "lead", tool_name="Bash", tool_input={"command": "rm notes/link"}), "the link itself is the project's")
+
+    def test_a_path_of_two_patterns_is_open_to_who_both_name(self):
+        w = self.world()
+        inner = f"{self.places['clone'].as_posix()}/data/**"
+        w.file.write_text(json.dumps({**self.settings, "outside": {**self.settings["outside"], inner: []}}), "utf-8")
+        for name, is_refused in (("data/a.csv", True), ("src/a.py", False)):
+            self.assertEqual(w.inside(write.act, "builder", "builder", tool_name="Write", tool_input={"file_path": str(self.places["clone"] / name)}) is not None, is_refused, name)
+
+
+SWEEPS = ["git add -A", "git add .", "git add -u", "git add --all", "git add ./", "git add -- .", "git add :/", "git add *", "git add src", "git add src/", "git add work/tasks src/a.py", "git add -A src", "git stage -A", "git add src/*",
+          "git commit -a -m x", "git commit -am x", "git commit -qam x", "git commit --all -m x", "git commit -m x -- src", "git commit -m x .", "cd src && git add -A && git commit -q -m x", "git -C src add .", "for f in src/a.py .; do git add $f; done",
+          "for f in a; do git stage -A; done", "D=src; git add $D", "ls | xargs git add", "bash -c 'git add -A'", HERE.format("import subprocess\nsubprocess.run(['git', 'add', '-A'])")]
+NAMES_THEM = ["git add src/a.py", "git add src/a.py work/state.md", "git add -A src/a.py", "git add src/{a,state}.py", "git add src/*.py", "git add gone.md", "git add sub", "git commit -m x", "git commit -m 'git add -A is refused'", "git commit -qm src",
+              "git commit -ma", "git commit -m x -- src/a.py", "git commit --amend --no-edit", "git commit -F a", "git add -n .", "git -C /tmp/other add -A", "git push", "git status", "grep 'git add -A' src/a.py"]
 
 
 class Closed(Case):

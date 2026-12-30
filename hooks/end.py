@@ -1,16 +1,20 @@
-"""As a turn ends, asks for what is missing, once: the state saved before the session is cleared, the commit of a closed
-task, and the message of a worker to the session that directs the work. It also takes note of that message when it is sent.
+"""As a turn ends, asks for what is missing, once: the state saved before the session is cleared, the check of a report, the commit
+of a closed task, and the message of a worker to the session that directs the work. It also takes note of that message when it is sent.
 """
 import json
 import os
 import re
 import subprocess
+import time
+from datetime import datetime
 from pathlib import Path
 
 import shell
 from common import Notes, lasting, run
 
 TAIL = 1 << 20   # bytes of the transcript that are read first
+REPORT = re.compile(r"^##+ Report\b.*\n\s*\S", re.M)   # as templates/rules.md asks for it, and not empty
+QUIET = 600   # seconds after its last change in which a report may still be at work, if its worker has sent no message
 
 
 def tokens_held(transcript):
@@ -39,17 +43,17 @@ def tokens_held(transcript):
 
 
 def save_request(event, project, notes, role):
-    state = project.state_of(role)
+    state, (warn_at, clear_at) = project.state_of(role), project.limits(role)
     tokens = tokens_held(event["transcript_path"]) if state else 0
-    if tokens < project.warn_at or not state:
+    if tokens < warn_at or not state:
         return None
     prompt, before = event.get("prompt_id", ""), notes.read("before")
     if before and before.startswith(f"{prompt} ") and before != f"{prompt} {project.stamp(state)}":
         return None   # saved in this turn
-    if tokens < project.clear_at:
+    if tokens < clear_at:
         if not notes.first("warned"):
             return None
-        when = f"at {project.clear_at} it is cleared"
+        when = f"at {clear_at} it is cleared"
     elif notes.first("asked", prompt):
         when = "it is cleared once its state is saved"
     else:
@@ -66,6 +70,53 @@ def headers(folder):
         head = re.match(r"---\n(.*?)\n---", file.read_text("utf-8-sig", "replace"), re.S)
         found[file.name] = dict(re.findall(r"^(\w+):[ \t]*(\w+)", head[1], re.M)) if head else {}
     return found
+
+
+def last_named(transcript, names):
+    """When this conversation last had the answer to a call that names each of some files: {name: seconds}."""
+    calls, found = {}, {}
+    with open(transcript, "rb") as opened:
+        for line in opened:
+            if not (b'"tool_use"' in line and any(name.encode() in line for name in names) or calls and b'"tool_result"' in line):
+                continue
+            entry = json.loads(line)
+            blocks = entry.get("message", {}).get("content")
+            for block in blocks if isinstance(blocks, list) else ():
+                if block.get("type") == "tool_use":
+                    given = json.dumps(block["input"], ensure_ascii=False)
+                    calls[block["id"]] = [name for name in names if name in given]
+                elif block.get("type") == "tool_result" and "timestamp" in entry:
+                    at = datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")).timestamp()
+                    found.update((name, at) for name in calls.pop(block["tool_use_id"], ()))
+    return found
+
+
+def report_request(event, project, notes, role, is_saving):
+    """Asked of the session that directs, once for each report of a task under way that it has not looked at since it was written.
+    What it has seen, or was asked for, is kept for the project, over a clear. A session that is to save its state first is asked
+    in a later turn."""
+    tasks = project.settings.get("folders", {}).get("tasks")
+    if role is None or role != project.lead or not tasks:
+        return None
+    folder, shared, written = Path(project.root, tasks), Notes(project.root, f"project-{notes.lead.stem}"), {}
+    for name in (name for name, head in headers(folder).items() if head.get("status") == "running"):
+        text = (folder / name).read_text("utf-8-sig", "replace")
+        if REPORT.search(text):
+            worker = re.search(r"^session:[ \t]*(\S+)", text, re.M)
+            is_owed = worker and Notes(project.root, worker[1]).read("owes") is not None
+            at = (folder / name).stat().st_mtime
+            if not is_owed or time.time() - at > QUIET:
+                written[f"{project.stamp(f'{tasks}/{name}')} {name}"] = (name, at)
+    known = set((shared.read("reports known") or "").splitlines()) & set(written)
+    unread = {line: written[line] for line in written if line not in known}
+    if unread:
+        seen = last_named(event["transcript_path"], [name for name, _ in unread.values()])
+        unread = {line: name for line, (name, at) in unread.items() if seen.get(name, 0) < at}
+    shared.first("reports known", "\n".join(sorted(set(written) - set(unread if is_saving else ()))))
+    if is_saving or not unread:
+        return None
+    return (f"Under way in {tasks}, with a report that this session has not read since it was written: {', '.join(sorted(unread.values()))}. "
+            "Check it now, as step 4 of the skill `direct` says. If it has to wait, write in the state what for.")
 
 
 def uncommitted(folder):
@@ -110,8 +161,9 @@ def commit_request(event, project, notes, role):
     shared.first("commits asked", "\n".join(sorted(asked | closed)))
     if not closed:
         return None
+    push = "and push it" if project.settings.get("push") else "and never push"
     return (f"Closed in {tasks} and not committed, as git shows: {', '.join(sorted(closed))}. The user lets this session commit: do it now, as "
-            "the skill `direct` says, naming each file, and never push. If they have said that they want no commit, write instead "
+            f"the skill `direct` says, naming each file, {push}. If they have said that they want no commit, write instead "
             "`commit: no` under `status` in the task file.")
 
 
@@ -142,7 +194,8 @@ def act(event, project, notes):
     if event.get("background_tasks"):
         return None   # it has not ended: what is running will wake it
     # The message first: a state saved before it would say that it is still to be sent, and after a clear it would be sent again.
-    asked = [request for request in (message_request(project, notes, role), save_request(event, project, notes, role),
+    message, save = message_request(project, notes, role), save_request(event, project, notes, role)
+    asked = [request for request in (message, save, report_request(event, project, notes, role, bool(save)),
                                      commit_request(event, project, notes, role)) if request]
     if not asked:
         return None

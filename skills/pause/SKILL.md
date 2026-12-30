@@ -24,5 +24,5 @@ A session that is cleared or closed keeps only what is in the files. This skill 
 
 5. **Stop or clear**, as the user asked:
    - **Stop:** say in two lines where the work stands and what comes next, and end the turn. A new session with the same role goes on from there.
-   - **Clear:** say that the state is saved. In the desktop app call `clear_session` with `session_id: "self"`, as the last thing you do. In the terminal ask the user to type `/clear`. Then the session gets its role and the state again, and goes on at the next message.
+   - **Clear:** say that the state is saved and, as the last thing you do, call the tool `clear` of this plugin (if it is not loaded, look for it with `ToolSearch`). Some seconds after the turn ends the session is cleared, gets its role and the state again, and goes on at the next message. If the tool refuses, do what it says; if there is no such tool, ask the user to type `/clear`.
    - **Not said:** stop, and mention that it can also be cleared.

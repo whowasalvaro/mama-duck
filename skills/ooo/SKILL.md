@@ -22,6 +22,6 @@ disable-model-invocation: true
    No task yet. End your turn: a message will bring it.
    ```
 
-   Write the id of each in the state, with its role: after a clear you will need them.
+   Write the id of each in the state, with its role: after a clear you will need them. Then set the alarm that the section «The user is away» asks for.
 
 5. **When nothing ordered can go on**, save the state (skill `pause`, steps 2 to 4) and end with a few lines: what is done and how you checked it, what you decided for them, what waits.

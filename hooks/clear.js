@@ -1,9 +1,10 @@
 // Clears a long session at the end of a turn that saved the project's state,
-// then starts it again from that state.
+// then starts it again from that state. With the tool `clear`, which it gives to
+// Claude for the skill `pause`, it clears one of any length, which then waits.
 //
 // A project opts in with .claude/<name of this plugin>.json; settings.schema.json
 // says what it holds. This module uses `state`, the file that says where the work
-// stands, and the `state` that a role may have of its own; `clearAt` and
+// stands, and `clearAt`, the two that a role may have of its own; and
 // `cancelSeconds`. Without the file it does nothing. A session without a role, or
 // whose role may not write the state, is never cleared: write.py knows it.
 //
@@ -15,7 +16,8 @@ const CANCEL_SECONDS = 10
 const OUTSIDE = /^([a-z]:|[\\/])|(^|[\\/])\.\.([\\/]|$)/i // a path that is not from the root
 const USERS = ['composer', 'bridge', 'slack-ping', 'sdk'] // the terminal, the phone, Slack, the desktop app or `claude -p`
 
-let turn = null // the main loop's turn: its id, the project, the state it saved
+let turn = null // the main loop's turn: its id, the project, the state it saved, whether it asked for a clear
+let isToolGiven = false // Claude has the tool `clear`
 let pending = null // the clear that is waiting out its margin
 let isJustCleared = false
 let isFaultTold = false // the user knows that the settings file is not valid
@@ -40,7 +42,8 @@ async function readProject($) {
   const { state, roles, clearAt = CLEAR_AT, cancelSeconds = CANCEL_SECONDS } = settings ?? {}
   const files = [state, ...Object.values(roles ?? {}).map(role => role?.state ?? state)]
   const isValid = files.every(file => typeof file === 'string' && file.trim() && !OUTSIDE.test(file))
-  if (!isValid || !(clearAt > 0) || !(cancelSeconds >= 0)) {
+  const limits = new Map(Object.entries(roles ?? {}).map(([name, role]) => [name, role?.clearAt ?? clearAt]))
+  if (!isValid || ![clearAt, ...limits.values()].every(limit => limit > 0) || !(cancelSeconds >= 0)) {
     if (!isFaultTold) $.ui.toast(`${$.plugin.name}: its settings file is not valid, so nothing will be cleared.`)
     isFaultTold = true
     return null
@@ -50,7 +53,19 @@ async function readProject($) {
     path: `${root}/${file}`,
     fileName: file.split(/[\\/]/).pop(),
   }))
-  return { states, clearAt, cancelSeconds }
+  return { states, clearAt, limits, cancelSeconds }
+}
+
+async function giveTool($, project) {
+  if (!project || isToolGiven) return
+  isToolGiven = true
+  await $.tool.register({
+    name: 'clear',
+    description:
+      'Clears this session when its turn ends. Only for when the user asks to clear it, and once its state is saved ' +
+      'in this same turn, as the skill `pause` says. The user has some seconds to cancel it. ' +
+      'Afterwards the session has its role and the state again, and waits for a message.',
+  })
 }
 
 async function stamp($, path) {
@@ -62,16 +77,20 @@ async function stamp($, path) {
   }
 }
 
+// What the Python hooks have noted of this session under a name, or null.
+async function noted($, name) {
+  try {
+    const [session, env] = [await $.session.id(), await $.process.hookEnv()]
+    return await $.fs.read(`${env.CLAUDE_PLUGIN_DATA}/sessions/${session.replace(/[^\w-]/g, '')}/${name}`)
+  } catch {
+    return null
+  }
+}
+
 // Whether the hook of PreToolUse has noted this call as one that writes the
 // state that this session saves. It knows the role and reads shell commands.
 async function isSaving($, call, file) {
-  try {
-    const [session, env] = [await $.session.id(), await $.process.hookEnv()]
-    const folder = session.replace(/[^\w-]/g, '')
-    return (await $.fs.read(`${env.CLAUDE_PLUGIN_DATA}/sessions/${folder}/saving`)) === `${call} ${file}`
-  } catch {
-    return false // no call of this session has saved it yet
-  }
+  return (await noted($, 'saving')) === `${call} ${file}`
 }
 
 async function tokensHeld($) {
@@ -92,17 +111,23 @@ function cancel($) {
 }
 
 // Decides, as a turn ends, whether the session is to be cleared.
-async function considerClearing($, { project, saved, running }, reason) {
+async function considerClearing($, { project, saved, running, isAsked }, reason) {
   await measureFloor($)
   // `running` stays null when the engine did not say what runs: no clear then.
-  if (reason !== 'answer' || !saved || running?.length !== 0) return
-  const tokens = await tokensHeld($)
-  if (tokens < project.clearAt) return
-  if (floor >= project.clearAt) {
-    $.ui.toast(`${$.plugin.name}: not cleared. Once cleared it still held ${floor} tokens, over clearAt.`)
+  if (reason !== 'answer' || !saved || running?.length !== 0) {
+    if (isAsked) $.ui.toast(`${$.plugin.name}: not cleared, because the turn was cut off or something still runs.`)
     return
   }
-  const clear = { saved, tokens, seconds: project.cancelSeconds }
+  const tokens = await tokensHeld($)
+  if (!isAsked) {
+    const clearAt = project.limits.get(await noted($, 'role')) ?? project.clearAt
+    if (tokens < clearAt) return
+    if (floor >= clearAt) {
+      $.ui.toast(`${$.plugin.name}: not cleared. Once cleared it still held ${floor} tokens, over clearAt.`)
+      return
+    }
+  }
+  const clear = { saved, tokens, seconds: project.cancelSeconds, isAsked }
   clear.timer = $.clock.after(clear.seconds * 1000, () => {
     if (pending !== clear) return
     clearAndGoOn($, clear).catch(error =>
@@ -113,13 +138,14 @@ async function considerClearing($, { project, saved, running }, reason) {
   $.ui.invalidate('ui.render')
 }
 
-async function clearAndGoOn($, { saved, tokens }) {
+async function clearAndGoOn($, { saved, tokens, isAsked }) {
   pending = null
   $.ui.invalidate('ui.render')
   const { state } = await $.session.info()
   if (state && state.status !== 'idle') return
   await $.command.run({ command: 'clear' })
   isJustCleared = true
+  if (isAsked) return // the user is there, and says what comes next
   await $.prompt.submit({
     text:
       `This session was cleared automatically: its context had reached ${tokens} tokens. ` +
@@ -137,10 +163,16 @@ export function register(on) {
     return result
   })
 
+  on('session.start', async ($, e, next) => {
+    await giveTool($, await readProject($))
+    return next(e)
+  })
+
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       cancel($)
-      turn = { id: e.turnId, project: await readProject($), saved: null, running: null }
+      turn = { id: e.turnId, project: await readProject($), saved: null, running: null, isAsked: false }
+      await giveTool($, turn.project) // the project was prepared after the session began
     }
     return next(e)
   })
@@ -149,6 +181,18 @@ export function register(on) {
   // is another, counts as saving: another session may write it meanwhile.
   on('tool.call', async ($, e, next) => {
     const current = turn
+    const isClear = e.tool === `mcp__${$.plugin.name}__clear`
+    if (isClear && (!current?.saved || e.agentId !== undefined)) {
+      return {
+        deny:
+          'Not cleared: this session has not saved its state in this turn. Save it and call this again. ' +
+          'If it has no state of its own to save, the user can type /clear.',
+      }
+    }
+    if (isClear) {
+      current.isAsked = true
+      return { result: `It is cleared ${current.project.cancelSeconds} seconds after this turn ends, if the user does not cancel it. End the turn now.` }
+    }
     if (!current?.project || e.agentId !== undefined) return next(e)
     await measureFloor($)
     const call = JSON.stringify(e)
@@ -199,10 +243,10 @@ export function register(on) {
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
     if (!pending) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
-    const { saved, tokens, seconds } = pending
+    const { saved, tokens, seconds, isAsked } = pending
     const text =
-      `${tokens} tokens, state saved: clearing in ${seconds} s, ` +
-      `then going on from ${saved}. Any message cancels.`
+      `${tokens} tokens, state saved: clearing in ${seconds} s` +
+      `${isAsked ? '' : `, then going on from ${saved}`}. Any message cancels.`
     return h(
       Box,
       { gap: 'sm' },

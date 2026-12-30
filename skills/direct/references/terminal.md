@@ -4,11 +4,11 @@ Each worker is a `claude -p` run: it does one task and ends. Start it with the B
 
 ```bash
 claude -p "Role: <role>
-Do the task in <path of the task file>. End with your report in that file." -n <role> --model <model> --output-format json --permission-mode acceptEdits --allowedTools "<rule>" "<rule>"
+Do the task in <path of the task file>. End with your report in that file." -n <role> --model <model> --effort <effort> --output-format json --permission-mode acceptEdits --allowedTools "<rule>" "<rule>"
 ```
 
 - `-n <role>` is what gives the role again when the session is resumed.
-- The model of each role is in the first lines of this message. Leave `--model` out for a role that has none: it then runs on the user's own, which may cost much more.
+- The model and the effort of each role are in the first lines of this message. Leave out what a role does not have: it then runs on the user's own, which may cost much more.
 - When it ends, its output is one line of JSON. Write the `session_id` in the task file then: without it you cannot send a correction.
 
 **What it may do.** A run like this cannot ask: what was not allowed beforehand is refused. So give it exactly what the task needs, no more:
