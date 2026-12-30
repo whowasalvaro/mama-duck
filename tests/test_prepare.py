@@ -20,7 +20,7 @@ SCRIPT = PLUGIN / "skills/prepare/scripts/prepare.py"
 LOOK = SCRIPT.with_name("look.py")
 ROLES = ["--role", "research: work/notes/**", "--does", "research: Finds things out.", "--role", "build: **", "--does", "build: Makes the pumps."]
 FILES = {f".claude/{NAME}.json", "work/state.md", "work/decisions.md", "work/rules.md", "work/tasks/TEMPLATE.md",
-         "work/roles/lead.md", "work/roles/research.md", "work/roles/build.md"}
+         "work/roles/mama.md", "work/roles/research.md", "work/roles/build.md"}
 
 
 class Prepare(unittest.TestCase):
@@ -38,19 +38,19 @@ class Prepare(unittest.TestCase):
         return {path.relative_to(self.root).as_posix(): path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
 
     def test_writes_settings_that_the_hooks_accept_and_every_file_they_name(self):
-        done = self.prepare("--goal", "Pumps for señor Q.", "--language", "Spanish", "--model", "research=haiku", "--commits", "lead", "build",
+        done = self.prepare("--goal", "Pumps for señor Q.", "--language", "Spanish", "--model", "research=haiku", "--commits", "mama", "build",
                             "--check", "npm test", "--check", "npm run lint")
         self.assertEqual((done.returncode, set(self.held())), (0, FILES), done.stderr)
         self.assertIn(f"/{NAME}:direct", done.stdout)
         settings = Project(self.root).settings
-        self.assertEqual((settings["language"], settings["commits"]), ("Spanish", ["lead", "build"]))
+        self.assertEqual((settings["language"], settings["commits"]), ("Spanish", ["mama", "build"]))
         self.assertEqual(settings["roles"]["research"]["model"], "haiku")
         self.assertNotIn("model", settings["roles"]["build"])
         self.assertIn("Pumps for señor Q.", (self.root / "work/state.md").read_text("utf-8"))
         self.assertIn("- `npm test`\n- `npm run lint`\n", (self.root / "work/rules.md").read_text("utf-8"))
-        lead = (self.root / "work/roles/lead.md").read_text("utf-8")
+        mama = (self.root / "work/roles/mama.md").read_text("utf-8")
         for file in ("work/state.md", "work/decisions.md", "work/rules.md"):
-            self.assertIn(f"`{file}`", lead)
+            self.assertIn(f"`{file}`", mama)
         for file, text in self.held().items():
             self.assertNotIn(b"{{", text, file)
 
@@ -58,7 +58,7 @@ class Prepare(unittest.TestCase):
         self.prepare()
         project = Project(self.root)
         for role, yes, no in (
-                ("lead", ("work/state.md", "work/tasks/001-pump.md", "work/decisions.md"), ("src/pump.py", "README.md")),
+                ("mama", ("work/state.md", "work/tasks/001-pump.md", "work/decisions.md"), ("src/pump.py", "README.md")),
                 ("research", ("work/notes/pumps.md", "work/tasks/001-pump.md"), ("src/pump.py", "work/state.md", "work/rules.md")),
                 ("build", ("src/pump.py", "README.md", "work/tasks/001-pump.md"), ("work/state.md", "work/roles/build.md", f".claude/{NAME}.json"))):
             self.assertEqual([file for file in yes if not project.may_write(role, file)], [], role)
@@ -121,6 +121,19 @@ class Prepare(unittest.TestCase):
         guides = (self.root / "work/roles/guides.md").read_text("utf-8")
         self.assertTrue(guides.startswith("# Guides\n\nKeeps the guides in step with src/. Check: mkdocs build.\n"), guides)
 
+    def test_the_one_that_directs_is_mama_and_a_project_that_calls_it_lead_keeps_the_name(self):
+        self.prepare()
+        project = Project(self.root)
+        self.assertEqual((project.lead, project.commits, list(project.roles)), ("mama", ["mama"], ["mama", "research", "build"]))
+        file = self.root / f".claude/{NAME}.json"
+        file.write_text(file.read_text("utf-8").replace('"mama"', '"lead"'), "utf-8")   # as 0.9.0 wrote it
+        (self.root / "work/roles/mama.md").rename(self.root / "work/roles/lead.md")
+        done = self.prepare(roles=["--role", "guides: docs/**", "--does", "guides: Keeps the guides."])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        project = Project(self.root)
+        self.assertEqual((project.lead, project.commits, list(project.roles)), ("lead", ["lead"], ["lead", "research", "build", "guides"]))
+        self.assertEqual({path for path in self.held() if "roles/" in path}, {f"work/roles/{role}.md" for role in project.roles})
+
     def test_the_command_of_the_skill_leaves_the_language_to_the_user(self):
         command = next(line for line in (SCRIPT.parents[1] / "SKILL.md").read_text("utf-8").splitlines() if "--goal" in line)
         given = shlex.split(command.replace("<name>: <pattern>, <pattern>", "build: **").replace("<name>: <its", "build: <its"))[3:]
@@ -136,7 +149,7 @@ class Prepare(unittest.TestCase):
         for why, roles in (
                 ("name those they accept", []), ("what these do: code", ["--role", "code: **"]), ("editor is not one", [*ROLES, "--model", "editor=haiku"]),
                 ("editor is not one", [*ROLES, "--does", "editor: Edits."]), ("editor", [*ROLES, "--commits", "editor"]),
-                ("same name", [*ROLES, "--role", "build: src/**"]), ("needs no --role", [*ROLES, "--role", "lead: src/**", "--does", "lead: x"]),
+                ("same name", [*ROLES, "--role", "build: src/**"]), ("needs no --role", [*ROLES, "--role", "mama: src/**", "--does", "mama: x"]),
                 ("write it as", ["--role", "two words: **"]), ("write it as", ["--role", "code"])):
             with self.subTest(why):
                 done = self.prepare(roles=roles)
@@ -167,12 +180,12 @@ class Prepare(unittest.TestCase):
 
     def test_a_role_that_there_is_is_changed(self):
         self.prepare("--model", "build=haiku")
-        done = self.prepare("--commits", "lead", "build", roles=["--role", "build: src/**, work/**", "--role", "lead: README.md"])
+        done = self.prepare("--commits", "mama", "build", roles=["--role", "build: src/**, work/**", "--role", "mama: README.md"])
         self.assertEqual(done.returncode, 0, done.stderr)
         project = Project(self.root)
-        self.assertEqual((project.roles["build"]["model"], project.commits, list(project.roles)), ("haiku", ["lead", "build"], ["lead", "research", "build"]))
-        for role, yes, no in (("build", ("src/a.py", "work/tasks/1.md"), ("README.md", "work/state.md", "work/roles/lead.md", f".claude/{NAME}.json")),
-                              ("lead", ("README.md", "work/state.md", "work/roles/lead.md"), ("src/a.py", f".claude/{NAME}.json"))):
+        self.assertEqual((project.roles["build"]["model"], project.commits, list(project.roles)), ("haiku", ["mama", "build"], ["mama", "research", "build"]))
+        for role, yes, no in (("build", ("src/a.py", "work/tasks/1.md"), ("README.md", "work/state.md", "work/roles/mama.md", f".claude/{NAME}.json")),
+                              ("mama", ("README.md", "work/state.md", "work/roles/mama.md"), ("src/a.py", f".claude/{NAME}.json"))):
             self.assertEqual([[project.may_write(role, file) for file in files] for files in (yes, no)], [[True] * len(yes), [False] * len(no)], role)
         self.assertEqual(self.prepare("--model", "build=sonnet", roles=[]).returncode, 0)
         self.assertEqual(Project(self.root).roles["build"]["model"], "sonnet", "its model alone")

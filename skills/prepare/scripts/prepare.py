@@ -164,7 +164,7 @@ def main():
     parser.add_argument("--goal", default="not written yet: ask the user")
     parser.add_argument("--role", action="append", type=named, default=[], metavar='"NAME: PATTERN, PATTERN"', help="a role and what it may write; ! takes away")
     parser.add_argument("--does", action="append", type=named, default=[], metavar='"NAME: ..."', help="what that role does in this project")
-    parser.add_argument("--lead", default="lead", metavar="NAME", help="the role that directs")
+    parser.add_argument("--lead", default="mama", metavar="NAME", help="the role that directs")
     parser.add_argument("--check", action="append", default=[], metavar="COMMAND", help="a command that checks the work; one or more")
     parser.add_argument("--language", help="the language of every reply; left out, the one the user writes in")
     parser.add_argument("--folder", default="work", help="the folder of what the sessions share")

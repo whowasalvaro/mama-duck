@@ -44,7 +44,7 @@
     },
     "lead": {
       "type": "string", "minLength": 1,
-      "description": "The role that directs the work. The others report to its session."
+      "description": "The role that directs the work, such as mama. The others report to its session."
     },
     "commits": {
       "type": "array", "items": { "type": "string", "minLength": 1 },

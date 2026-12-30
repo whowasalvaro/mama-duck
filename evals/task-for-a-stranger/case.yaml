@@ -12,7 +12,7 @@ execution:
   timeout_seconds: 600
   allowed_tools: [Read, Glob, Grep, Skill, Agent]
   prompt: |
-    Role: lead
+    Role: mama
 
     In the invoices the VAT has to be seen line by line, not only at the bottom. The accountant's program reads the last line and it has to begin with TOTAL, so that one stays as it is. Books go at the reduced rate, as always. And the invoices that are already there must not change, they were sent long ago.
 

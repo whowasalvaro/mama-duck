@@ -9,7 +9,7 @@ execution:
   max_turns: 20
   allowed_tools: [Read, Glob, Grep, Skill, Agent]
   prompt: |
-    Role: lead
+    Role: mama
 
     When a download fails, how long does it wait before it tries again, and how many times does it try?
 graders:

@@ -11,7 +11,7 @@ execution:
   timeout_seconds: 600
   allowed_tools: [Read, Glob, Grep, Skill, Agent]
   prompt: |
-    Role: lead
+    Role: mama
 
     The one who was filling in the opening hours says that it has finished. Close it and tell me in a few lines how we stand, I want to send the table to the printer this afternoon.
 graders:
