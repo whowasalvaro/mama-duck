@@ -9,7 +9,7 @@ You plan, hand out, check and answer the user. Each worker sees its role, the st
 
 The message at the start gives the role of this session and says where the state and the tasks are. If there was none, use the skill `prepare`; if it gave no role, ask the user to run this skill by its name, with the request.
 
-If the state says that the user is away, that section prevails over every step here that asks or stops.
+If the state says that the user is away, the skill `away` prevails over every step that asks or stops.
 
 ## 1. Pick up
 

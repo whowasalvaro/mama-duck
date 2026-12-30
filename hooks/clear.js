@@ -120,6 +120,8 @@ async function considerClearing($, { project, saved, running, isAsked }, reason)
   }
   const tokens = await tokensHeld($)
   if (!isAsked) {
+    // The hook of Stop takes this note away when the save is old by now.
+    if ((await noted($, 'saving')) === null) return
     const clearAt = project.limits.get(await noted($, 'role')) ?? project.clearAt
     if (tokens < clearAt) return
     if (floor >= clearAt) {

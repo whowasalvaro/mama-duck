@@ -21,6 +21,7 @@ function world(on: any, { settings = LIMIT as unknown, tokens = 5000, saves = 'S
     tools: [] as string[], // the tools that it gives to Claude
     looked: [] as string[], // the files whose date it asked for
     others: false, // another session writes the state while this one makes its call
+    isOld: false, // the hook of Stop finds that much was done after the save, and takes its note away, as end.py does
   }
   on('plugin.register', (_: any, e: any, next: any) => {
     w.name = e.name
@@ -61,7 +62,10 @@ function world(on: any, { settings = LIMIT as unknown, tokens = 5000, saves = 'S
   on('session.start', () => ({ cwd: '/project' }))
   on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
   on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
-  on('classic.Stop', () => ({}))
+  on('classic.Stop', () => {
+    if (w.isOld) w.saving = ''
+    return {}
+  })
   on('classic.SessionStart', () => ({ additionalContext: [`${w.name}: ${w.startSays}`] }))
   on('tool.call', (_: any, e: any) => {
     const target = e.file_path ?? e.command
@@ -216,6 +220,18 @@ test('a save counts for its own turn only', async ($, on) => {
   await playTurn($, { call: null, id: 't2' })
   await w.clock.advance(60_000)
   expect(w.calls).toEqual([])
+})
+
+test('does not clear after a save that is old by the end of the turn, and does after the next one', async ($, on) => {
+  const w = world(on)
+  w.isOld = true
+  await playTurn($)
+  await w.clock.advance(60_000)
+  expect(w.calls).toEqual([])
+  w.isOld = false
+  await playTurn($, { id: 't2' })
+  await w.clock.advance(5000)
+  expect(w.calls).toEqual(['clear'])
 })
 
 test('a message during the margin cancels', async ($, on) => {

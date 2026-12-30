@@ -14,7 +14,7 @@
     },
     "warnAt": {
       "type": "integer", "minimum": 1,
-      "description": "Tokens in the context from which the session is asked, once, to save its state. Three quarters of clearAt if left out."
+      "description": "Tokens in the context from which the session is asked, once, to save its state. Three quarters of clearAt if left out. The session is cleared only after a save made from here on, and after which it grew by no more than a quarter of clearAt; else it is asked for another."
     },
     "clearAt": {
       "type": "integer", "minimum": 1,

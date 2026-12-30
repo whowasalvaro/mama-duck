@@ -13,7 +13,7 @@ disable-model-invocation: true
 
 3. **Tell them**, in three lines at most, what you will go through and what will be waiting for them. Ask nothing and wait for nothing.
 
-4. **Work.** Load the skill `direct` and go on from its step 1. The section «The user is away» of the state says what changes in it.
+4. **Work.** Load the skills `direct` and `away`, which says what changes in the first, and go on from step 1 of `direct`.
 
    **Before this turn ends, in the desktop app, open every worker that the order needs, to its last task.** This turn began with the user's message; the next ones will not, and in them no session is to be opened. Start one for each role that has none open, however many tasks it has. Give it its first task or, if that must wait for another, this message:
 
@@ -22,6 +22,6 @@ disable-model-invocation: true
    No task yet. End your turn: a message will bring it.
    ```
 
-   Write the id of each in the state, with its role: after a clear you will need them. Then set the alarm that the section «The user is away» asks for.
+   Write the id of each in the state, with its role: after a clear you will need them. Then set the alarm that `away` asks for.
 
 5. **When nothing ordered can go on**, save the state (skill `pause`, steps 2 to 4) and end with a few lines: what is done and how you checked it, what you decided for them, what waits.

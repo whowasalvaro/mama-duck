@@ -1,6 +1,6 @@
 {
   "name": "mama-duck",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "For the Claude desktop app: one session directs the work and others do it, each with its role and the state of the work, writing only what its role may, and cleared once its state is saved.",
   "author": {
     "name": "whowasalvaro"

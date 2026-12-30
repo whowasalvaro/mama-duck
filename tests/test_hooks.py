@@ -386,6 +386,15 @@ class Away(Case):
         self.assertIn("The user is away", after)
         self.assertIn("no commits", after)
 
+    def test_a_state_of_4000_characters_arrives_whole_with_the_order(self):
+        w = self.world()
+        (w.root / "roles/lead.md").write_text("Plan the work. " * 137, "utf-8")
+        (w.root / "STATE.md").write_text("# State\n\n## Now\n\n" + "The pump. " * 397 + "\n\n## Last\n", "utf-8")
+        told = str(w.inside(start.act, "s0", host="local_lead", hook_event_name="UserPromptSubmit", prompt="/ooo no commits", from_user=True))
+        for part in ("## The user is away", "no commits", "## Last"):
+            self.assertIn(part, told)
+        self.assertNotIn("Cut here", told)
+
     def test_it_ends_when_the_user_writes_and_leaves_the_rest_as_it_was(self):
         for state in (self.STATE, self.STATE.replace("\n", "\r\n")):
             w = self.away(state=state)
@@ -611,6 +620,34 @@ class End(Case):
         self.assertIn("STATE.md", w.stop(prompt_id="p3"), "a save counts for its own turn")
         state.write_text("another session wrote it", "utf-8")
         self.assertIn("STATE.md", w.stop(prompt_id="p4"))
+
+    def test_an_early_save_and_an_old_one_count_for_nothing(self):
+        """Seen in a real session, clearAt 130,000: saved at 118,430 tokens, it was cleared at 244,412 and nobody had asked for more."""
+        for why, saved_at, held, is_asked in (("the real one", 118_430, 244_412, True), ("before warnAt", 97_000, 130_000, True),
+                                              ("just now", 125_000, 131_000, False), ("asked for, and then the commit", 198_293, 204_906, False)):
+            with self.subTest(why):
+                w = self.world({**SETTINGS, "warnAt": 97_500, "clearAt": 130_000})
+                state, note = w.root / "STATE.md", w.base / "data/sessions/s1/saving"
+
+                def save(tokens):
+                    w.held(tokens)
+                    w.inside(write.act, role="lead", hook_event_name="PreToolUse", tool_name="Write", tool_input={"file_path": str(state)}, tool_use_id="c1")
+                    state.write_text(f"saved at {tokens}", "utf-8")
+
+                def ends(tokens):
+                    w.held(tokens)
+                    return str(w.inside(end.act, role="lead", hook_event_name="Stop"))
+                save(saved_at)
+                asked = ends(held)
+                self.assertEqual(f"holds {held} tokens; it is cleared once" in asked, is_asked)
+                self.assertEqual(note.exists(), not is_asked, "clear.js clears if it is there")
+                if is_asked:
+                    self.assertEqual(ends(held + 500), "None", "asked once")
+                    self.assertFalse(note.exists())
+                    save(held + 1000)
+                    self.assertEqual(ends(held + 5000), "None")
+                    self.assertTrue(note.exists())
+                    self.assertIn("it is cleared once", ends(held + 90_000), "much was done after that save too")
 
     def test_a_session_that_only_reads_the_state_has_not_saved_it(self):
         w = self.world()
@@ -957,7 +994,7 @@ class Write(Case):
             notes = common.Notes(project.root, role)
         self.assertEqual(notes.read("role"), role)
         return [command for command in commands if write.act(
-            {"tool_name": tool, "tool_input": {"command": command}, "cwd": str(w.root)}, project, notes)]
+            {"tool_name": tool, "tool_input": {"command": command}, "cwd": str(w.root), "transcript_path": str(w.transcript)}, project, notes)]
 
     def test_refuses_shell_commands_that_write_outside_the_role_or_change_git(self):
         w = self.world()

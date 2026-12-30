@@ -10,51 +10,34 @@ from datetime import datetime
 from pathlib import Path
 
 import shell
-from common import Notes, lasting, run
+from common import Notes, lasting, run, tokens_held
 
-TAIL = 1 << 20   # bytes of the transcript that are read first
 REPORT = re.compile(r"^##+ Report\b.*\n\s*\S", re.M)   # as templates/rules.md asks for it, and not empty
 QUIET = 600   # seconds after its last change in which a report may still be at work, if its worker has sent no message
 
 
-def tokens_held(transcript):
-    """The tokens in the context, from the last reply of the main conversation in the transcript; 0 if it has none yet."""
-    size, has_replies = os.path.getsize(transcript), False
-    for start in sorted({0, max(0, size - TAIL)}, reverse=True):   # the whole file only if its end holds no reply
-        with open(transcript, "rb") as opened:
-            opened.seek(start)
-            lines = opened.read().splitlines()
-        for line in reversed(lines):
-            if b'"assistant"' not in line:
-                continue
-            try:
-                entry = json.loads(line)
-            except ValueError:   # the tail starts in the middle of a line
-                continue
-            if entry.get("type") != "assistant" or entry.get("isSidechain"):
-                continue
-            has_replies, usage = True, entry["message"].get("usage")
-            if usage:
-                return sum(usage.get(key) or 0 for key in ("input_tokens", "cache_creation_input_tokens",
-                                                           "cache_read_input_tokens", "output_tokens"))
-    if has_replies:
-        raise LookupError("the transcript no longer says how many tokens a reply used")
-    return 0
+def tokens_when_saved(event, project, notes, state):
+    """The tokens that the session held when it last saved its state in this turn, or None if it has not."""
+    prompt, tokens, stamp = (notes.read("save") or "none 0 -").split(" ")
+    return int(tokens) if prompt == event.get("prompt_id", "") and stamp != project.stamp(state) else None
 
 
 def save_request(event, project, notes, role):
+    """Asked from `warnAt` on. A save counts if it was made from there on too, and little was done after it: the session goes on
+    from that file alone, and what it holds beyond a quarter of `clearAt` is too much to lose."""
     state, (warn_at, clear_at) = project.state_of(role), project.limits(role)
     tokens = tokens_held(event["transcript_path"]) if state else 0
     if tokens < warn_at or not state:
         return None
-    prompt, before = event.get("prompt_id", ""), notes.read("before")
-    if before and before.startswith(f"{prompt} ") and before != f"{prompt} {project.stamp(state)}":
-        return None   # saved in this turn
+    prompt, saved_at = event.get("prompt_id", ""), tokens_when_saved(event, project, notes, state)
+    if saved_at is not None and saved_at >= warn_at and tokens - saved_at <= clear_at // 4:
+        return None
+    notes.drop("saving")   # so that clear.js does not clear after a save that is old by now
     if tokens < clear_at:
         if not notes.first("warned"):
             return None
         when = f"at {clear_at} it is cleared"
-    elif notes.first("asked", prompt):
+    elif notes.first("asked", f"{prompt} {saved_at}"):   # again only if it saved since, and that save is old too
         when = "it is cleared once its state is saved"
     else:
         return None

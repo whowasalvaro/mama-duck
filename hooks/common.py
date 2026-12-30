@@ -13,6 +13,7 @@ from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[1]
 CLEAR_AT = 200_000   # as in clear.js
+TAIL = 1 << 20   # bytes of the transcript that are read first
 NONE = "none"   # `Role: none`: the user takes the role off a session
 KINDS = {"object": (dict, "an object"), "array": (list, "a list"), "string": (str, "a text"), "integer": (int, "a whole number"), "boolean": (bool, "true or false")}
 
@@ -310,6 +311,31 @@ class Notes:
             return False
         self.write(name, text)
         return True
+
+
+def tokens_held(transcript):
+    """The tokens in the context, from the last reply of the main conversation in the transcript; 0 if it has none yet."""
+    size, has_replies = os.path.getsize(transcript), False
+    for start in sorted({0, max(0, size - TAIL)}, reverse=True):   # the whole file only if its end holds no reply
+        with open(transcript, "rb") as opened:
+            opened.seek(start)
+            lines = opened.read().splitlines()
+        for line in reversed(lines):
+            if b'"assistant"' not in line:
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:   # the tail starts in the middle of a line
+                continue
+            if entry.get("type") != "assistant" or entry.get("isSidechain"):
+                continue
+            has_replies, usage = True, entry["message"].get("usage")
+            if usage:
+                return sum(usage.get(key) or 0 for key in ("input_tokens", "cache_creation_input_tokens",
+                                                           "cache_read_input_tokens", "output_tokens"))
+    if has_replies:
+        raise LookupError("the transcript no longer says how many tokens a reply used")
+    return 0
 
 
 def lasting(project, notes):
