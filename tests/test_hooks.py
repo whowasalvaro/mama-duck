@@ -597,9 +597,30 @@ class End(Case):
         self.assertEqual(w.stop(stop_hook_active=True), "")
         self.assertEqual(w.stop(prompt_id="p2"), "", "asked once")
         w.held(2000)
-        self.assertIn("goes on from STATE.md alone", w.stop(prompt_id="p3"))
-        self.assertEqual(w.stop(prompt_id="p3", stop_hook_active=True), "")
-        self.assertIn("STATE.md", w.stop(prompt_id="p4"), "a new turn, still not saved")
+        self.assertIn("goes on from STATE.md alone", w.stop(prompt_id="p3", save_due="0"))
+        self.assertEqual(w.stop(prompt_id="p3", save_due="0", stop_hook_active=True), "")
+        self.assertIn("STATE.md", w.stop(prompt_id="p4", save_due="0"), "a new turn, still not saved")
+
+    def test_asks_once_in_a_session_that_cannot_be_cleared(self):
+        """clear.js, which clears, gives `save_due`. On 31 December 2026 it gave none, and a session was asked in each turn, without end."""
+        w = self.world()
+
+        def turns(session, **more):
+            return [str(w.inside(end.act, session, "lead", hook_event_name="Stop", prompt_id=turn, **more)) for turn in ("p1", "p2", "p3")]
+        w.held(1000)
+        for session, more in (("s1", {}), ("s2", {"save_due": "1"})):
+            first, *others = turns(session, **more)
+            self.assertIn("at 2000 it is cleared", first)
+            self.assertEqual(others, ["None", "None"], "under clearAt, once")
+        w.held(2000)
+        first, *others = turns("s1")
+        self.assertIn("tell the user to type /clear", first)
+        self.assertIn("STATE.md", first)
+        self.assertEqual(others, ["None", "None"])
+        for asked in turns("s2", save_due="1"):
+            self.assertIn("it is cleared once its state is saved", asked)
+        self.assertEqual(turns("s3", save_due=None), ["None"] * 3, "saved")
+        self.assertIn("/clear", turns("s4")[0], "another session, as after a clear")
 
     def test_a_role_with_a_clear_at_of_its_own_is_asked_at_three_quarters_of_it(self):
         roles = {**SETTINGS["roles"], "builder": {"writes": ["**"], "clearAt": 8000}}
@@ -607,12 +628,12 @@ class End(Case):
         asked = []
         for tokens in (5999, 6000, 8000):
             w.held(tokens)
-            asked.append(str(w.inside(end.act, "s1", "builder", hook_event_name="Stop", prompt_id=f"p{tokens}")))
+            asked.append(str(w.inside(end.act, "s1", "builder", hook_event_name="Stop", prompt_id=f"p{tokens}", save_due="0")))
         self.assertEqual(asked[0], "None", "over the clearAt of the others")
         self.assertIn("at 8000 it is cleared", asked[1])
         self.assertIn("it is cleared once its state is saved", asked[2])
         w.held(2000)
-        self.assertIn("it is cleared once its state is saved", str(w.inside(end.act, "s0", "lead", hook_event_name="Stop")))
+        self.assertIn("it is cleared once its state is saved", str(w.inside(end.act, "s0", "lead", hook_event_name="Stop", save_due="0")))
 
     def test_asks_as_the_module_that_clears_says(self):
         """clear.js sees the saves. When it asks for one, and when it clears, are tested with it: together.test.mjs."""

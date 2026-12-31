@@ -19,8 +19,9 @@ QUIET = 600   # seconds after its last change in which a report may still be at 
 
 def save_request(event, project, notes, role):
     """Asked from `warnAt` on. `save_due` comes from clear.js, which saw the saves and says whether the last one counts: null, or a
-    text that is another when the save is to be asked for again in the same turn. Without it, once in each turn. Never more than
-    twice: where each save costs much, it would be asked for without end."""
+    text that is another when the save is to be asked for again in the same turn, but never more than twice: where each save costs
+    much, it would be asked for without end. Without it that module did not answer, and it alone clears: over `clearAt` the save is
+    then asked for once in the session, and the user is told to clear it."""
     state, (warn_at, clear_at) = project.state_of(role), project.limits(role)
     tokens = tokens_held(event["transcript_path"]) if state else 0
     due = event.get("save_due", "")
@@ -33,8 +34,12 @@ def save_request(event, project, notes, role):
         if not notes.first("warned"):
             return None
         due, when = "warned", f"at {clear_at} it is cleared"
-    else:
+    elif "save_due" in event:
         when = "it is cleared once its state is saved"
+    elif notes.first("no module"):
+        when = f"{project.name} cannot clear it: tell the user to type /clear once it is saved"
+    else:
+        return None
     if due in asked or len(asked) >= 2:
         return None
     notes.write("asked", "\n".join([turn, *asked, due]))
