@@ -15,6 +15,8 @@ Each worker is a session of its own, beside this one, that the user can open.
 
 Write the id that it returns, `local_…`, in the task file.
 
+**Several of one role at once:** the first is always the role alone, `data`. Only each one more adds a topic, one or two words and never a number: title `data: charts`, line `Role: data: charts`. With «own state», each has its own file. The name lasts as long as that work.
+
 **What it may do.** Leave `permission_mode` out: it takes yours. Sessions in different modes hold each other's messages until the user approves them.
 
 It asks in its own window for what it is not allowed, and waits there. So tell the user, with the plan, which commands the task runs: they can allow them beforehand in `.claude/settings.json`, under `permissions.allow`.

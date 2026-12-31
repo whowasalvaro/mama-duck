@@ -11,7 +11,7 @@ from pathlib import Path
 
 import shell
 from away import PAUSED
-from common import Notes, lasting, run, tokens_held
+from common import Notes, lasting, role_of, run, tokens_held
 
 REPORT = re.compile(r"^##+ Report\b.*\n\s*\S", re.M)   # as templates/rules.md asks for it, and not empty
 QUIET = 600   # seconds after its last change in which a report may still be at work, if its worker has sent no message
@@ -168,8 +168,7 @@ def lead_of(notes):
 
 
 def act(event, project, notes):
-    role = notes.read("role")
-    role = role if role in project.roles else None
+    role = role_of(project, notes)
     if event["hook_event_name"] == "PostToolUse":
         call, reply = event["tool_input"], event.get("tool_response")
         to = re.sub(r" \[\w+\]$", "", str(call.get("to") or call.get("session_id")))

@@ -7,6 +7,10 @@ the session, which outlives a clear. This hook runs on each message as well: a s
 session where the user runs the skill `mama` or `nap` by its name, with no role yet, is the one that directs the work. There,
 this hook also gives and ends the order to work while the user is away.
 
+Two sessions of one role may work at once: the second is `role: topic`, `data: charts`. If the role has a state of its own, so has
+each of them. Claude and the app also write after the colon of a title, so there it means nothing: the topic is what the first
+message says, `Role: data: charts`, and it is kept with the role. No later message changes it.
+
 The user takes the role off with the message `Role: none`. The title that gave it counts no more, until another one gives a role.
 """
 import json
@@ -14,11 +18,12 @@ import os
 import re
 
 from away import change_order, without_order
-from common import NONE, PLUGIN, lasting, run
+from common import NONE, PLUGIN, lasting, run, slug_of
 
 ROOM = 9_500   # Claude Code cuts what a hook adds at 10,000 characters
+TOPIC = 40   # characters of a topic that count: it names a session and a file
 FROM_SESSION = "<cross-session-message"
-ROLE_LINE = re.compile(rf"\s*(?:{FROM_SESSION}[^>]*>\s*)?Role:\s*([\w.-]*\w)", re.I)
+ROLE_LINE = re.compile(rf"\s*(?:{FROM_SESSION}[^>]*>\s*)?Role:\s*([\w.-]*\w)(?:[ \t]*:(.*))?", re.I)
 BEFORE = re.compile(r"(\s*<(system-reminder|artifact-(?:view|start)-context)\b.*?</\2>)*\s*", re.S)   # put by the app: reminders, and what is on screen
 # What the desktop app puts before the first message of a session that another one started, up to the line TASK.
 BACKGROUND, TASK = "Background (from the session that started this one):\n", "\nTask:\n"
@@ -32,15 +37,19 @@ def written(prompt):
 
 
 def role_named(project, prompt):
-    """The role that a message gives to a session that has none, or None."""
+    """The role that a message gives to a session that has none, or None, and its topic, or an empty text."""
     if re.match(rf"\s*/({re.escape(project.name)}:)?(mama|nap)(\s|$)", prompt):
-        return project.lead
+        return project.lead, ""
     line = ROLE_LINE.match(written(prompt))
-    return line and line[1]
+    if not line:
+        return None, ""
+    topic = re.split(r"\.(?:\s|$)", line[2] or "")[0].strip()[:TOPIC].strip()   # the task may come after it, on the same line
+    return line[1], topic if slug_of(topic) else ""
 
 
 def role_titled(project, title):
-    """The role that a title gives, or None. Claude often adds the task, `research: pumps`, and the app keeps the title so."""
+    """The role that a title gives, or None. What comes after the colon is a topic, or the task: Claude often adds it, and the app
+    keeps the title so."""
     name = (title or "").partition(":")[0].strip()
     return name if name in project.roles else None
 
@@ -80,12 +89,15 @@ def workers(project):
     return "; ".join(", ".join(names) + (f" ({'each: ' if names[1:] else ''}{known})" if known else "") for known, names in alike.items())
 
 
-def briefing(project, role):
+def briefing(project, role, topic=""):
     """What the session is told: its role, the rules that the hooks enforce, and the state."""
     settings, folders = project.settings, project.settings.get("folders", {})
     about, duty, duty_file = [], None, None
     if role:
         about.append(f"The role of this session is `{role}`.")
+        if topic:
+            about.append(f"It is one more session of that role, for `{topic}`: its state is {project.state_of(role)}, whatever file the "
+                         "instructions of the role name, and the others keep theirs.")
         about.append(f"It directs the work of the other sessions, in the roles {workers(project) or '(none yet)'}." if role == project.lead else
                      f"The session `{project.lead}` directs the work, and gets one message when a task of this session ends.")
         about.append(f"It may write in: {', '.join(project.roles[role]['writes'])}.")
@@ -126,9 +138,9 @@ def briefing(project, role):
     return "\n\n".join(parts)
 
 
-def answer_to(name, project, role, more=None, title=None):
+def answer_to(name, project, role, topic="", more=None, title=None):
     """What the hook gives back: what the session is told and, if it is to change, its title."""
-    told = {"hookEventName": name, "additionalContext": "\n\n".join(filter(None, (briefing(project, role), more)))}
+    told = {"hookEventName": name, "additionalContext": "\n\n".join(filter(None, (briefing(project, role, topic), more)))}
     return {"hookSpecificOutput": {**told, **({"sessionTitle": title} if title else {})}}
 
 
@@ -138,10 +150,10 @@ def take_off(project, notes, kept, title):
     if notes.lead.exists() and json.loads(notes.lead.read_text("utf-8")) == address:
         notes.lead.unlink()
     for held in (notes, kept):
-        held.drop("role")
-        held.drop("owes")
+        for name in ("role", "topic", "state", "owes"):
+            held.drop(name)
         held.write("no role", title or "")
-    return answer_to("UserPromptSubmit", project, None, f"The user has just taken its role off this session, with the message `Role: {NONE}`.", f"no role: {title or 'session'}")
+    return answer_to("UserPromptSubmit", project, None, more=f"The user has just taken its role off this session, with the message `Role: {NONE}`.", title=f"no role: {title or 'session'}")
 
 
 def lead_address(project):
@@ -159,24 +171,35 @@ def act(event, project, notes):
     elif FROM_SESSION in prompt[:200] or is_start and source != "compact" and (source != "clear" or kept is notes):
         kept.write("owes")   # a task comes: the session that directs the work will want to know how it ends
 
-    asked = role_named(project, prompt)
+    asked, topic_asked = role_named(project, prompt)
     if asked and asked.lower() == NONE and event.get("from_user", True) and FROM_SESSION not in prompt[:200]:
         return take_off(project, notes, kept, title)
     told, titled = notes.read("role"), None if title and title == kept.read("no role") else role_titled(project, title)
     known = told or (None if title else kept.read("role"))
     role = next((r for r in (titled, known, asked) if r in project.roles), None)
+    had, topic = (told, notes.read("topic") or ""), next((held.read("topic") for held in (notes, kept) if held.read("role") == role), None)
+    if topic is None and not is_start:   # its first message with this role
+        topic = topic_asked if role and role == asked and "state" in project.roles[role] else ""
+    if role:
+        project.take_topic(role, topic or "")
+        for held in (notes, kept):
+            held.first("role", role)
+            if topic is None:
+                held.drop("topic")
+            else:
+                held.first("topic", topic)
+        kept.drop("no role")
+        notes.first("state", project.state_of(role) or "")   # for clear.js
     order = change_order(event, project, project.state_of(role) or project.settings["state"]) if (
         role and role == project.lead and not is_start) else None
-    if not is_start and role in (told, None):
+    if not is_start and (not role or (role, topic) == had):
         return order and {"hookSpecificOutput": {"hookEventName": name, "additionalContext": f"[{project.name}] {order}"}}
-    if role:
-        notes.write("role", role)
-        kept.write("role", role)
-        kept.drop("no role")
     if role and role == project.lead:
         notes.lead.parent.mkdir(parents=True, exist_ok=True)
         notes.lead.write_text(json.dumps(lead_address(project)), "utf-8")
-    return answer_to(name, project, role, order, role if role != titled else None)   # the title, so that the role outlives a clear
+    # The title, so that the role outlives a clear. One that says more than the role stays as it is.
+    is_titled = role == titled and not (topic and title.strip() == role)
+    return answer_to(name, project, role, topic, order, None if is_titled else f"{role}: {topic}" if topic else role)
 
 
 if __name__ == "__main__":

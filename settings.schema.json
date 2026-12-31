@@ -85,7 +85,7 @@
           },
           "state": {
             "type": "string", "minLength": 1,
-            "description": "Its own state file. Left out, it is the project's, if the role may write it; a role with neither is never asked to save."
+            "description": "Its own state file. One more session of the role, begun with «Role: data: charts», has another beside it: work/state_data-charts.md for work/state_data.md. Left out, it is the project's, if the role may write it; a role with neither is never asked to save."
           }
         }
       }

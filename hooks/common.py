@@ -138,6 +138,11 @@ def followed(path, home, left=40):
 real_folder = lru_cache(maxsize=None)(os.path.realpath)
 
 
+def slug_of(topic):
+    """A topic as the name of a file has it, `Asia & Pacific` as asia-pacific, or an empty text if it has no letter nor number."""
+    return re.sub(r"[\W_]+", "-", topic.lower()).strip("-")
+
+
 class Project:
     def __init__(self, root, settings=None):
         """The project of a folder, with the settings in its file or, before there is one, with those that are given."""
@@ -263,6 +268,14 @@ class Project:
             return None
         return self.roles[role].get("state") or (shared if self.may_write(role, shared) else None)
 
+    def take_topic(self, role, topic):
+        """Gives this session, `role: topic`, a state beside that of its role, if the role has one of its own: work/state_data.md is
+        work/state_data-charts.md for `data: charts`. From there on it is what `state_of` and `may_write` know of the role."""
+        rule, slug = self.roles[role], slug_of(topic)
+        if slug and "state" in rule:
+            start, ending = os.path.splitext(rule["state"])
+            self.roles[role] = {**rule, "state": f"{start}-{slug}{ending}"}
+
     def limits(self, role):
         """The tokens from which a session of this role is asked to save its state, and those from which it is cleared."""
         own = self.roles.get(role, {}).get("clearAt")
@@ -342,6 +355,15 @@ def lasting(project, notes):
     """The notes that outlive a clear, kept under the desktop app's id of the session; elsewhere, those of the session."""
     host = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")
     return Notes(project.root, host) if host else notes
+
+
+def role_of(project, notes):
+    """The role that start.py noted for this session, or None if the settings do not have it. `project` takes its topic."""
+    role = notes.read("role")
+    if role not in project.roles:
+        return None
+    project.take_topic(role, notes.read("topic") or "")
+    return role
 
 
 def run(act):

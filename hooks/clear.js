@@ -7,8 +7,10 @@
 // A project opts in with .claude/<name of this plugin>.json; settings.schema.json
 // says what it holds. This module uses `state`, the file that says where the work
 // stands, and `clearAt`, the two that a role may have of its own; and
-// `cancelSeconds`. Without the file it does nothing. A session without a role, or
-// whose role may not write the state, is never cleared: write.py knows it.
+// `cancelSeconds`. A session `role: topic` has another state, which no setting
+// names: start.py notes it. Without the file this module does nothing. A session
+// without a role, or whose role may not write the state, is never cleared:
+// write.py knows it.
 //
 // It alone says whether a save counts. A second request to save costs little, and
 // a clear on an old state loses work: so only a save that this session was seen to
@@ -71,7 +73,8 @@ async function readProject($) {
     isFaultTold = true
     return null
   }
-  const states = [...new Set(files)].map(file => ({
+  const own = await noted($, 'state') // that of this session
+  const states = [...new Set([...files, own || state])].map(file => ({
     file,
     path: `${root}/${file}`,
     fileName: file.split(/[\\/]/).pop(),

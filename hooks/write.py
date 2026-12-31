@@ -10,7 +10,7 @@ import re
 import time
 
 import shell
-from common import NONE, far, folded, linked, matched, may_hold, run, unprefixed
+from common import NONE, far, folded, linked, matched, may_hold, role_of, run, unprefixed
 
 
 LOOKED = 200   # files looked at between one look at the clock and the next
@@ -102,8 +102,7 @@ def saves(event, project, notes, role, paths):
 
 
 def act(event, project, notes):
-    call, role = event["tool_input"], notes.read("role")
-    role = role if role in project.roles else None
+    call, role = event["tool_input"], role_of(project, notes)
     if role is None and project.roles:
         return None   # no limits, and no state to save
 

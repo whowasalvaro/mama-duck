@@ -46,21 +46,21 @@ const settled = () => new Promise(resolve => setTimeout(resolve, 20))
 let worlds = 0
 
 class World {
-  static async open(role = 'mama') {
+  static async open(role = 'mama', topic = '') {
     const w = new World()
     w.id = ++worlds
     w.root = path.join(BASE, `${w.id}`, 'my project')
     w.data = path.join(BASE, `${w.id}`, 'data')
-    w.state = path.join(w.root, ROLES[role].state ?? SETTINGS.state)
+    w.state = path.join(w.root, topic ? `states/${role}-${topic}.md` : ROLES[role].state ?? SETTINGS.state)
     for (const folder of [path.join(w.root, '.claude'), path.dirname(w.state), w.data]) fs.mkdirSync(folder, { recursive: true })
     w.settings(SETTINGS)
-    fs.writeFileSync(w.state, '# State\n')
+    if (!topic) fs.writeFileSync(w.state, '# State\n')
     Object.assign(w, { session: 's1', ids: 0, turn: null, timers: [], cleared: 0, prompts: [], toasts: [], lost: null, hooks: {} })
     const module = await import(`${pathToFileURL(path.join(PLUGIN, 'hooks/clear.js'))}?${w.id}`)
     module.register((name, a, b) => (w.hooks[name] = b ?? a))
     w.hold(20_000)
     await w.starts('startup')
-    await w.says(`Role: ${role}`)
+    await w.says(topic ? `Role: ${role}: ${topic}` : `Role: ${role}`)
     await w.begins()
     await w.ends()
     return w
@@ -328,6 +328,33 @@ describe('a long session', { concurrency: 8 }, () => {
     assert.match(w.toasts[0], /not cleared, because STATE\.md has changed/)
     assert.equal(await w.goesOn(133_000), true)
   })
+
+  test('that is one more of its role is cleared once it has saved its own state, each time', async () => {
+    const w = await World.open('research', 'pumps')
+    for (const times of [1, 2]) {
+      await w.begins()
+      w.hold(131_000)
+      assert.equal(await w.ends(), true)
+      assert.match(w.asked, /goes on from states\/research-pumps\.md alone/)
+      await w.saves()
+      assert.equal(await w.ends(), false)
+      await w.isCleared(times)
+      assert.match(w.prompts.pop(), /Read states\/research-pumps\.md now/)
+      await w.goesOn(30_000)
+    }
+  })
+
+  for (const [topic, other] of [['', 'research-pumps.md'], ['pumps', 'research.md'], ['pumps', 'research-valves.md']]) {
+    test(`that is research${topic && `: ${topic}`} is not cleared when it writes ${other}`, async () => {
+      const w = await World.open('research', topic)
+      w.state = path.join(w.root, 'states', other)
+      await w.begins()
+      w.hold(131_000)
+      await w.saves()
+      assert.equal(await w.ends(), true)
+      await w.isCleared(0)
+    })
+  }
 
   test('is asked again once its context was summarized', async () => {
     const w = await World.open()

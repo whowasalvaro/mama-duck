@@ -318,6 +318,85 @@ class Start(Case):
         self.assertIsNone(w.hook("UserPromptSubmit", prompt="Role: lead\nCommit all."))
         self.assertIsNotNone(w.tool("Bash", command="git commit -m x"))
 
+    # A role with a state of its own, and one without.
+    TOPICS = {**SETTINGS, "roles": {"lead": {"writes": ["**"]}, "data": {"writes": ["notes/**"], "state": "work/state_data.md"}, "research": {"writes": ["notes/**"]}}}
+
+    def told_in_app(self, w, session, prompt=None, title=None, source="clear"):
+        """What a session of the app, that of the first letter, is told by a message or, without one, by a start, and the title it is given."""
+        event = {"hook_event_name": "UserPromptSubmit", "prompt": prompt} if prompt else {"hook_event_name": "SessionStart", "source": source}
+        given = (w.inside(start.act, session, host=f"local_{session[0]}", session_title=title, **event) or {}).get("hookSpecificOutput", {})
+        return given.get("additionalContext"), given.get("sessionTitle")
+
+    def test_two_sessions_of_one_role_have_each_its_state(self):
+        w = self.world(self.TOPICS)
+        (w.root / "work").mkdir()
+        first, more = w.root / "work/state_data.md", w.root / "work/state_data-charts.md"
+        first.write_text("The table is half done.\n", "utf-8")
+        self.assertIn("The table is half done.", self.told_in_app(w, "a1", "Role: data\nMake the table.")[0])
+        self.told_in_app(w, "b1", source="startup")
+        told, title = self.told_in_app(w, "b1", "Role: data: charts\nDraw the chart.")
+        self.assertIn("The role of this session is `data`.", told)
+        self.assertIn("The state of the work goes in work/state_data-charts.md, which is empty or does not exist yet.", told)
+        self.assertEqual(title, "data: charts")
+
+        def writes(session, file):
+            answer = w.inside(write.act, session, tool_name="Write", tool_use_id="call-1", tool_input={"file_path": str(file)})
+            note = w.base / "data/sessions" / session / "saving"
+            return "refused" if answer else note.read_text("utf-8") if note.exists() else None
+        self.assertEqual([writes("b1", first), writes("b1", more)], ["refused", "call-1 work/state_data-charts.md"])
+        self.assertEqual([writes("a1", more), writes("a1", first)], ["refused", "call-1 work/state_data.md"])
+        w.held(2000)
+        for session, file in (("a1", "work/state_data.md"), ("b1", "work/state_data-charts.md")):
+            self.assertIn(f"goes on from {file} alone", str(w.inside(end.act, session, hook_event_name="Stop", save_due="0")))
+
+        more.write_text("The axis is drawn.\n", "utf-8")
+        for session, title, new in (("b2", None, "data: charts"), ("b3", "data: charts", None), ("b4", "data: fix the legend", None)):
+            told, given = self.told_in_app(w, session, title=title)
+            self.assertIn("(work/state_data-charts.md)\n\nThe axis is drawn.", told, title)
+            self.assertEqual(given, new)
+            self.assertIsNone(self.told_in_app(w, session, "Go on.", title)[0], "told once")
+        for session, title in (("a2", None), ("a3", "data: fix the legend"), ("a4", "data: charts")):
+            told = self.told_in_app(w, session, title=title)[0]
+            self.assertIn("(work/state_data.md)\n\nThe table is half done.", told, title)
+            self.assertNotIn("one more session", told)
+        self.assertIsNone(self.told_in_app(w, "a4", "Role: data: charts\nDraw it.", "data")[0], "only its first message says it")
+
+    def test_the_topic_of_a_session_that_had_its_role_from_its_title(self):
+        w = self.world(self.TOPICS)
+        self.assertIn("work/state_data.md", self.told_in_app(w, "a1", title="data: charts", source="startup")[0], "of a title it cannot be told")
+        self.assertIn("work/state_data-charts.md", self.told_in_app(w, "a1", "Role: data: charts\nDraw it.", "data: charts")[0])
+        self.assertIn("work/state_data-charts.md", self.told_in_app(w, "a2")[0])
+        self.told_in_app(w, "b1", title="data", source="startup")
+        self.assertIsNone(self.told_in_app(w, "b1", "Make the table.", "data")[0])
+        self.assertIsNone(self.told_in_app(w, "b1", "Role: data: charts", "data")[0], "its second message")
+
+    def test_a_topic_goes_with_its_role(self):
+        w = self.world(self.TOPICS)
+        self.told_in_app(w, "a1", "Role: data: charts")
+        self.assertIn("STATE.md", self.told_in_app(w, "a1", "Go on.", "research")[0], "the user has renamed it")
+        self.assertIn("work/state_data.md", self.told_in_app(w, "a1", "Go on.", "data")[0])
+        self.told_in_app(w, "b1", "Role: data: charts")
+        self.told_in_app(w, "b1", "Role: none")
+        self.assertIn("work/state_data-maps.md", self.told_in_app(w, "b1", "Role: data: maps")[0])
+
+    def test_a_topic_changes_nothing_in_a_role_without_a_state(self):
+        w = self.world(self.TOPICS)
+        plain, more = self.told_in_app(w, "a1", "Role: research"), self.told_in_app(w, "b1", "Role: research: Asia & Pacific")
+        self.assertEqual(more, plain)
+        self.assertIn("(STATE.md)", more[0])
+
+    def test_the_file_of_a_topic(self):
+        w, file = self.world(self.TOPICS), "work/state_data{}.md"
+        for i, (line, name) in enumerate((("Asia & Pacific", "-asia-pacific"), ("Año_2", "-año-2"), ("charts. Draw the first.", "-charts"), ("charts v1.2", "-charts-v1-2"),
+                                          ("../../x", "-x"), ("", ""), (" ?", ""), ("c" * 300, "-" + "c" * 40))):
+            told = self.told_in_app(w, f"{chr(97 + i)}1", f"Role: data:{line}\nDraw it.")[0]
+            self.assertIn(f"goes in {file.format(name)},", told, line)
+
+    def test_the_session_that_directs_is_told_how_one_more_of_a_role_is_called(self):
+        w = self.world()
+        for env in ({}, {"CLAUDE_CODE_HOST_SESSION_ID": "local_lead"}):
+            self.assertIn("`Role: data: charts`", w.briefing("lead", "s0", env=env))
+
     def test_the_user_takes_a_role_off_a_session(self):
         w = self.world()
         app = {"CLAUDE_CODE_HOST_SESSION_ID": "local_1"}
