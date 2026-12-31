@@ -1,7 +1,7 @@
 """Draws the session that directs and the others, a duck and her ducklings:
-python quack.py "<lead>: <what it is doing>" ["<role>: <what it is doing>" or "<role>", for each of the others]
+python quack.py "<lead> = <what it is doing>" ["<name> = <what it is doing>" or "<name>", for each of the others]
 
-A role alone is one that rests: all of those go in the last line.
+A name alone is one that rests: all of those go in the last line. It may have a colon, as `data: charts`.
 """
 import sys
 import textwrap
@@ -33,5 +33,5 @@ if __name__ == "__main__":
     if not sys.argv[1:]:
         sys.exit(__doc__)
     sys.stdout.reconfigure(encoding="utf-8")   # not that of the console, which on Windows lacks letters
-    named = (one.partition(":") for one in sys.argv[1:])
+    named = (one.partition(" = ") for one in sys.argv[1:])
     print("\n".join(drawing([(name.strip(), doing.strip()) for name, _, doing in named])))

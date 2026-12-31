@@ -7,9 +7,9 @@ the session, which outlives a clear. This hook runs on each message as well: a s
 session where the user runs the skill `mama` or `nap` by its name, with no role yet, is the one that directs the work. There,
 this hook also gives and ends the order to work while the user is away.
 
-Two sessions of one role may work at once: the second is `role: topic`, `data: charts`. If the role has a state of its own, so has
-each of them. Claude and the app also write after the colon of a title, so there it means nothing: the topic is what the first
-message says, `Role: data: charts`, and it is kept with the role. No later message changes it.
+Several sessions of one role may work at once: each one more is begun with a topic, `Role: data: charts`. If the role has a state of its
+own, so has each of them. Claude and the app also write after the colon of a title, so there it says nothing of the state: the topic is
+that of the first message, kept with the role, and no later message changes it. What a title does then is in names.py.
 
 The user takes the role off with the message `Role: none`. The title that gave it counts no more, until another one gives a role.
 """
@@ -18,10 +18,14 @@ import os
 import re
 
 from away import change_order, without_order
-from common import NONE, PLUGIN, lasting, run, slug_of
+from common import NONE, PLUGIN, lasting, role_titled, run, slug_of
 
 ROOM = 9_500   # Claude Code cuts what a hook adds at 10,000 characters
 TOPIC = 40   # characters of a topic that count: it names a session and a file
+SEVERAL = re.compile(r"^\W*Several of one role at once.*$", re.M)   # the line that says how, and what holds where the user wants none
+IN_LINE = ("**One session for each role:** so the user wants it (`parallel`, in the settings). A task waits until the one before of its role is "
+           "closed, and goes then to that same session; the state lists, in order, those that wait. If a role has more than one open, each ends its "
+           "task and gets no other but the first.")
 FROM_SESSION = "<cross-session-message"
 ROLE_LINE = re.compile(rf"\s*(?:{FROM_SESSION}[^>]*>\s*)?Role:\s*([\w.-]*\w)(?:[ \t]*:(.*))?", re.I)
 BEFORE = re.compile(r"(\s*<(system-reminder|artifact-(?:view|start)-context)\b.*?</\2>)*\s*", re.S)   # put by the app: reminders, and what is on screen
@@ -47,13 +51,6 @@ def role_named(project, prompt):
     return line[1], topic if slug_of(topic) else ""
 
 
-def role_titled(project, title):
-    """The role that a title gives, or None. What comes after the colon is a topic, or the task: Claude often adds it, and the app
-    keeps the title so."""
-    name = (title or "").partition(":")[0].strip()
-    return name if name in project.roles else None
-
-
 def fitted(text, room, file):
     """The text, or its beginning, cut before a heading, with a line that says where the rest is."""
     if len(text) <= room:
@@ -72,11 +69,12 @@ def content(project, file):
         return None
 
 
-def launching():
+def launching(project):
     """How the session that directs starts the others: with the tools of the desktop app, or from the command line. It is given
     here because Claude would have to ask before it reads a file of the plugin."""
     place = "app" if os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") else "terminal"
-    return (PLUGIN / "skills" / "mama" / "references" / f"{place}.md").read_text("utf-8").strip()
+    text = (PLUGIN / "skills" / "mama" / "references" / f"{place}.md").read_text("utf-8").strip()
+    return text if project.settings.get("parallel", True) else SEVERAL.sub(IN_LINE, text)
 
 
 def workers(project):
@@ -95,7 +93,7 @@ def briefing(project, role, topic=""):
     about, duty, duty_file = [], None, None
     if role:
         about.append(f"The role of this session is `{role}`.")
-        if topic:
+        if topic and "state" in project.roles[role]:
             about.append(f"It is one more session of that role, for `{topic}`: its state is {project.state_of(role)}, whatever file the "
                          "instructions of the role name, and the others keep theirs.")
         about.append(f"It directs the work of the other sessions, in the roles {workers(project) or '(none yet)'}." if role == project.lead else
@@ -128,7 +126,7 @@ def briefing(project, role, topic=""):
     parts = [" ".join([f"[{project.name}]", *about])]
     room = ROOM - len(parts[0]) - 300   # what joins the parts
     if role and role == project.lead:
-        parts.append(launching())
+        parts.append(launching(project))
         room -= len(parts[-1])
     if duty:
         parts.append("## Role\n\n" + fitted(duty, room - min(len(state or ""), room // 2), duty_file))
@@ -150,7 +148,7 @@ def take_off(project, notes, kept, title):
     if notes.lead.exists() and json.loads(notes.lead.read_text("utf-8")) == address:
         notes.lead.unlink()
     for held in (notes, kept):
-        for name in ("role", "topic", "state", "owes"):
+        for name in ("role", "topic", "title", "news", "state", "owes"):
             held.drop(name)
         held.write("no role", title or "")
     return answer_to("UserPromptSubmit", project, None, more=f"The user has just taken its role off this session, with the message `Role: {NONE}`.", title=f"no role: {title or 'session'}")
@@ -177,11 +175,16 @@ def act(event, project, notes):
     told, titled = notes.read("role"), None if title and title == kept.read("no role") else role_titled(project, title)
     known = told or (None if title else kept.read("role"))
     role = next((r for r in (titled, known, asked) if r in project.roles), None)
-    had, topic = (told, notes.read("topic") or ""), next((held.read("topic") for held in (notes, kept) if held.read("role") == role), None)
-    if topic is None and not is_start:   # its first message with this role
-        topic = topic_asked if role and role == asked and "state" in project.roles[role] else ""
+    had, topic = (told, notes.read("topic") or ""), next((held.read("topic") for held in (kept, notes) if held.read("role") == role), None)
+    is_new, news = topic is None, None
+    if is_new and not is_start:   # its first message with this role
+        topic = topic_asked if role and role == asked else ""
     if role:
         project.take_topic(role, topic or "")
+        news = kept.read("news")
+        kept.drop("news")
+        if role == titled and not (is_new and topic):
+            kept.first("title", title)
         for held in (notes, kept):
             held.first("role", role)
             if topic is None:
@@ -192,14 +195,17 @@ def act(event, project, notes):
         notes.first("state", project.state_of(role) or "")   # for clear.js
     order = change_order(event, project, project.state_of(role) or project.settings["state"]) if (
         role and role == project.lead and not is_start) else None
+    more = " ".join(filter(None, (order, news)))
     if not is_start and (not role or (role, topic) == had):
-        return order and {"hookSpecificOutput": {"hookEventName": name, "additionalContext": f"[{project.name}] {order}"}}
+        return {"hookSpecificOutput": {"hookEventName": name, "additionalContext": f"[{project.name}] {more}"}} if more else None
     if role and role == project.lead:
         notes.lead.parent.mkdir(parents=True, exist_ok=True)
         notes.lead.write_text(json.dumps(lead_address(project)), "utf-8")
-    # The title, so that the role outlives a clear. One that says more than the role stays as it is.
-    is_titled = role == titled and not (topic and title.strip() == role)
-    return answer_to(name, project, role, topic, order, None if is_titled else f"{role}: {topic}" if topic else role)
+    # The title, so that the role outlives a clear: the last one that named it or, as it begins, what its first message says. One that
+    # names the role stays as it is, but for that of the role alone in a session that begins with a topic.
+    last = None if is_new and topic else kept.read("title")
+    is_titled = role == titled and not (is_new and topic and title.strip() == role)
+    return answer_to(name, project, role, topic, more, None if is_titled else last if role and role_titled(project, last) == role else f"{role}: {topic}" if topic else role)
 
 
 if __name__ == "__main__":

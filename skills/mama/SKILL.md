@@ -15,6 +15,8 @@ If the state says that the user is away, the skill `away` prevails over every st
 
 Read the state and list the tasks whose `status` is not `done`. A task with a report goes to step 4. One without may still run in the session that its file names: if that is idle, write to it again.
 
+In the app, even with nothing under way, look for «One left», as the message at the start says.
+
 ## 2. Plan
 
 What the user finds wrong in a task, even a finished one, is a correction: `status: running`, and step 5.
@@ -60,7 +62,7 @@ After `## Correction 2` stop. The task was probably wrong: tell the user what ho
 2. Write in the decisions log what the user decided, if anything.
 3. Rewrite the state: what is done and how to check it, what comes next.
 4. If this session may, commit the result, the task and the state, naming each file, never a folder; the first time, also what `nest` made: the rest of the state's folder and this plugin's file in `.claude/`. Push if the message at the start says so. Ask about what you cannot explain. If the user wants no commit, write `commit: no` under `status`.
-5. In the app, clear its worker once idle: `clear_session` with its id, since the user asked for this way of working. Not one with «own state», which clears itself, nor one whose next task goes on from this. If refused, try once more before its next task, no other way.
+5. In the app, clear its worker once idle: `clear_session` with its id, since the user asked for this way of working. Not one with «own state», which clears itself, nor one whose next task goes on from this. If refused, try once more before its next task, no other way. Look for «One left».
 6. Tell the user, who has not read the task files, what there is now, where, how you checked it and what is left.
 
 ## The state

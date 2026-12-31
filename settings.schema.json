@@ -5,7 +5,7 @@
   "type": "object",
   "required": ["state"],
   "additionalProperties": false,
-  "dependentRequired": { "roles": ["lead"], "lead": ["roles"], "commits": ["roles"], "push": ["commits"], "outside": ["roles"] },
+  "dependentRequired": { "roles": ["lead"], "lead": ["roles"], "commits": ["roles"], "push": ["commits"], "outside": ["roles"], "parallel": ["roles"] },
   "properties": {
     "$schema": { "type": "string" },
     "state": {
@@ -53,6 +53,10 @@
     "push": {
       "type": "boolean",
       "description": "true: those roles also push what they commit, without asking again. Left out, they are told never to push."
+    },
+    "parallel": {
+      "type": "boolean",
+      "description": "false: one session for each role, and its other tasks wait in line. Left out, or true, two tasks of a role that share no file may go to two sessions at once, each called by what it does, such as data: charts."
     },
     "outside": {
       "type": "object",

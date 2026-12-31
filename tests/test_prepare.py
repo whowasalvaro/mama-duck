@@ -145,6 +145,18 @@ class Prepare(unittest.TestCase):
         done = self.prepare("--commits")
         self.assertEqual((done.returncode, Project(self.root).commits), (0, []), done.stderr)
 
+    def test_one_session_for_each_role_if_the_user_wants_it_so(self):
+        self.prepare()
+        self.assertNotIn("parallel", Project(self.root).settings)
+        before = Project(self.root).settings
+        for asked, held in (("no", False), ("yes", True)):
+            done = self.prepare("--parallel", asked, roles=[])
+            self.assertEqual((done.returncode, Project(self.root).settings), (0, {**before, "parallel": held}), done.stderr)
+
+    def test_a_new_project_with_one_session_for_each_role(self):
+        self.prepare("--parallel", "no")
+        self.assertIs(Project(self.root).settings["parallel"], False)
+
     def test_writes_nothing_without_the_users_roles_or_with_a_faulty_set(self):
         for why, roles in (
                 ("name those they accept", []), ("what these do: code", ["--role", "code: **"]), ("editor is not one", [*ROLES, "--model", "editor=haiku"]),

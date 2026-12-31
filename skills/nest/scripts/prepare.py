@@ -2,8 +2,8 @@
 
 Writes the settings file and the files that the sessions share, from the plugin's templates, with the roles that the user
 accepted. It only adds: a file that exists is kept, and a project that is already prepared is checked and gets what it
-lacks. There, --role, --model and --commits add a role to the settings or change one, and leave the rest as it is. With
---try it writes nothing, and says which files of the project each role could write.
+lacks. There, --role, --model, --commits and --parallel change what they name, and leave the rest as it is. With --try it
+writes nothing, and says which files of the project each role could write.
 """
 import argparse
 import json
@@ -55,6 +55,10 @@ def globs(patterns, settings, is_lead=False):
     return [*asked, *(glob for glob in needed if not reaches(glob)), *(f"!{glob}" for glob in kept if reaches(glob))]
 
 
+def parallel(options):
+    return {"parallel": options.parallel == "yes"} if options.parallel else {}
+
+
 def first_settings(options):
     """The settings of a project that has none."""
     folder, models, roles = options.folder.rstrip("/"), dict(options.model), dict(options.role)
@@ -69,6 +73,7 @@ def first_settings(options):
         "folders": {"roles": f"{folder}/roles", "tasks": f"{folder}/tasks"},
         "lead": options.lead,
         "commits": [options.lead] if options.commits is None else options.commits,
+        **parallel(options),
     }
     writes = {options.lead: [f"{folder}/**"], **{role: globs(patterns, settings) for role, patterns in roles.items()}}
     return {**settings, "roles": {role: {**({"model": models[role]} if role in models else {}), "writes": may} for role, may in writes.items()}}
@@ -89,7 +94,7 @@ def changed_settings(settings, options):
             raise BrokenSettings(f"{role} is not one of the roles")
     for role, name in options.model:
         roles[role]["model"] = name
-    return {**settings, **({"lead": lead, "roles": roles} if roles else {}), **({"commits": options.commits} if options.commits is not None else {})}
+    return {**settings, **({"lead": lead, "roles": roles} if roles else {}), **({"commits": options.commits} if options.commits is not None else {}), **parallel(options)}
 
 
 def reach(project):
@@ -169,6 +174,7 @@ def main():
     parser.add_argument("--language", help="the language of every reply; left out, the one the user writes in")
     parser.add_argument("--folder", default="work", help="the folder of what the sessions share")
     parser.add_argument("--commits", nargs="*", metavar="NAME", help="the roles that may commit: without names, none; the lead if left out")
+    parser.add_argument("--parallel", choices=("yes", "no"), help="whether two sessions of one role may work at once; they may if left out")
     parser.add_argument("--model", action="append", type=model, default=[], metavar="NAME=MODEL")
     parser.add_argument("--try", action="store_true", dest="only_try", help="write nothing; say what each role could write")
     options = parser.parse_args()

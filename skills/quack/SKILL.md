@@ -21,9 +21,9 @@ Only look: write no file, and start, message, stop or clear no session. Say noth
 4. **Draw them,** alone in its command, with `python` where there is no `python3`:
 
    ```bash
-   python3 "${CLAUDE_SKILL_DIR}/scripts/quack.py" "<lead>: <what it is doing>" "<role>: <what it is doing>" "<role that rests>"
+   python3 "${CLAUDE_SKILL_DIR}/scripts/quack.py" "<lead> = <what it is doing>" "<name> = <what it is doing>" "<name that rests>"
    ```
 
-   First the role that the settings name in `lead`, always, with what it is doing: if its session is not open, that. Then one for each other session: at work, its role, a colon and what it is doing; at rest, its role alone. No `$`, quotes or backticks in them. Settings without roles: this session alone, as `mama`.
+   First the role that the settings name in `lead`, always, with what it is doing: if its session is not open, that. Then one for each other session: at work, its name, ` = ` and what it is doing; at rest, its name alone. The name is its role or, if several of a role are open, its title, `data: charts`. No `$`, quotes or backticks in them. Settings without roles: this session alone, as `mama`.
 
 5. **Reply** with all that it prints, as it is, in a code block, and nothing else. Only if no session but the lead's is open, add a line below that says so.

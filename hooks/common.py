@@ -143,6 +143,19 @@ def slug_of(topic):
     return re.sub(r"[\W_]+", "-", topic.lower()).strip("-")
 
 
+def state_of_topic(state, topic):
+    """The state beside that of a role for one more session of it: work/state_data.md is work/state_data-charts.md for `data: charts`."""
+    slug, (start, ending) = slug_of(topic), os.path.splitext(state)
+    return f"{start}-{slug}{ending}" if slug else state
+
+
+def role_titled(project, title):
+    """The role that a title gives, or None. What comes after the colon is a topic, or the task: Claude often adds it, and the app
+    keeps the title so."""
+    name = (title or "").partition(":")[0].strip()
+    return name if name in project.roles else None
+
+
 class Project:
     def __init__(self, root, settings=None):
         """The project of a folder, with the settings in its file or, before there is one, with those that are given."""
@@ -269,12 +282,11 @@ class Project:
         return self.roles[role].get("state") or (shared if self.may_write(role, shared) else None)
 
     def take_topic(self, role, topic):
-        """Gives this session, `role: topic`, a state beside that of its role, if the role has one of its own: work/state_data.md is
-        work/state_data-charts.md for `data: charts`. From there on it is what `state_of` and `may_write` know of the role."""
-        rule, slug = self.roles[role], slug_of(topic)
-        if slug and "state" in rule:
-            start, ending = os.path.splitext(rule["state"])
-            self.roles[role] = {**rule, "state": f"{start}-{slug}{ending}"}
+        """Gives this session, `role: topic`, a state beside that of its role, if the role has one of its own. From there on it is what
+        `state_of` and `may_write` know of the role."""
+        rule = self.roles[role]
+        if "state" in rule:
+            self.roles[role] = {**rule, "state": state_of_topic(rule["state"], topic)}
 
     def limits(self, role):
         """The tokens from which a session of this role is asked to save its state, and those from which it is cleared."""
@@ -362,7 +374,7 @@ def role_of(project, notes):
     role = notes.read("role")
     if role not in project.roles:
         return None
-    project.take_topic(role, notes.read("topic") or "")
+    project.take_topic(role, lasting(project, notes).read("topic") or "")   # the session that directs may have changed it since
     return role
 
 

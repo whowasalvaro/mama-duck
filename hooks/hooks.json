@@ -15,7 +15,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "SendMessage|mcp__ccd_session_mgmt__send_message",
+        "matcher": "SendMessage|mcp__ccd_session_mgmt__send_message|mcp__ccd_session_mgmt__set_session_title",
         "hooks": [{ "type": "command", "shell": "bash", "command": "hook=end; . \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\"", "timeout": 30 }]
       }
     ],

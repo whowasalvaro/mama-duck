@@ -1,5 +1,6 @@
 ---
 role: <who does it>
+topic: <one or two words, for the name of its session>
 status: open
 session: <its id, once it is known>
 ---

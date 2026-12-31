@@ -89,7 +89,7 @@ class World {
   async python(hook, event) {
     if (this.lost === hook) return {}
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(CLAUDE|PYTHON)/.test(key)))
-    Object.assign(env, { CLAUDE_PROJECT_DIR: this.root, CLAUDE_PLUGIN_DATA: this.data, CLAUDE_CODE_HOST_SESSION_ID: 'local_1' })
+    Object.assign(env, { CLAUDE_PROJECT_DIR: this.root, CLAUDE_PLUGIN_DATA: this.data, CLAUDE_CODE_HOST_SESSION_ID: event.session_id ? 'local_mama' : 'local_1' })
     const given = { session_id: this.session, transcript_path: this.transcript, cwd: this.root, ...event }
     HOOKS.stdin.write(`${JSON.stringify([hook, env, given])}\n`)
     return new Promise(resolve => waiting.push(resolve))
@@ -342,6 +342,25 @@ describe('a long session', { concurrency: 8 }, () => {
       assert.match(w.prompts.pop(), /Read states\/research-pumps\.md now/)
       await w.goesOn(30_000)
     }
+  })
+
+  test('that is left alone at its work saves in the state of the role, is cleared, and goes on from there', async () => {
+    const w = await World.open('research', 'pumps')
+    const mama = event => w.python(event.tool_name ? 'end' : 'start', { session_id: 'm1', ...event })
+    fs.writeFileSync(w.state, 'Pump 3 is next.\n')
+    fs.writeFileSync(path.join(w.root, 'states/research.md'), 'The valves are half done.\n')
+    await mama({ hook_event_name: 'SessionStart', source: 'startup', session_title: 'mama' })
+    await w.begins()
+    w.hold(131_000)
+    await mama({ hook_event_name: 'PostToolUse', tool_name: 'mcp__ccd_session_mgmt__set_session_title', tool_input: { session_id: 'local_1', title: 'research' }, tool_response: 'Renamed.' })
+    assert.equal(await w.ends(), true)
+    assert.match(w.asked, /What the others left is at its end.* goes on from states\/research\.md alone/)
+    w.state = path.join(w.root, 'states/research.md')
+    assert.match(fs.readFileSync(w.state, 'utf-8'), /^Pump 3 is next\.[^]*The valves are half done\./)
+    await w.saves()
+    assert.equal(await w.ends(), false)
+    await w.isCleared(1)
+    assert.match(w.prompts.pop(), /Read states\/research\.md now/)
   })
 
   for (const [topic, other] of [['', 'research-pumps.md'], ['pumps', 'research.md'], ['pumps', 'research-valves.md']]) {

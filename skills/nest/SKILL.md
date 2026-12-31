@@ -19,7 +19,7 @@ hooks:
 
 # Prepare a project
 
-You propose the roles, the user decides. Until then, write nothing. Speak the language they write in, buttons too; if they typed only the command, that of the project's own files. Run each script alone in its command, with `python` where there is no `python3`. Looking needs no approval; writing does, each time.
+You propose the roles, the user decides. Until then, write nothing. Speak the language they write in, buttons too; if they typed only the command, that of the project's own files. Run each script alone in its command, with `python` where there is no `python3`.
 
 1. **Look over all of it.**
 
@@ -38,7 +38,7 @@ You propose the roles, the user decides. Until then, write nothing. Speak the la
    - What holds unless they say otherwise: `mama`, and no other, commits each finished task without asking again, and never pushes; every role runs on the user's own model.
    - One question: which do they accept, drop, add or rename? Creating them will need their approval once.
 
-   Try the set first: step 5 with `--try` as the first argument says what each role could write. Where it says `BOTH`, take the file from one or give the reason.
+   Try the set first: step 5, `--try` first, says what each role could write. Where it says `BOTH`, take the file from one or give the reason.
 
    End the turn.
 
@@ -74,6 +74,6 @@ Only the script writes the settings, the directing role alone runs it, and only 
    python3 "${CLAUDE_SKILL_DIR}/scripts/prepare.py" "${CLAUDE_PROJECT_DIR}" --role "design: styles/**" --does "design: <its instructions>" --model design=sonnet
    ```
 
-   `--role` gives all that the role may write, old and new; `--commits`, all who commit; `--does`, as in step 5. Update the file of a changed role yourself.
+   `--role` gives all that the role may write, old and new; `--commits`, all who commit; `--does`, as in step 5. `--parallel no` alone: one session for each role, its tasks in line. Update the file of a changed role yourself.
 
 To paste it instead, under `roles`: `"design": { "model": "sonnet", "writes": ["styles/**", "work/tasks/*.md"] }`.

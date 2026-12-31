@@ -9,6 +9,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import names
 import shell
 from away import PAUSED
 from common import Notes, lasting, role_of, run, tokens_held
@@ -43,7 +44,10 @@ def save_request(event, project, notes, role):
     if due in asked or len(asked) >= 2:
         return None
     notes.write("asked", "\n".join([turn, *asked, due]))
-    return (f"This session holds {tokens} tokens; {when}, and it goes on from {state} alone. Save the state there now, for a "
+    kept = lasting(project, notes)
+    news = f"{kept.read('news')} " if kept.read("news") else ""   # its state is another since its last message
+    kept.drop("news")
+    return (f"{news}This session holds {tokens} tokens; {when}, and it goes on from {state} alone. Save the state there now, for a "
             "reader who has not seen this conversation: what is done, what is under way, the next step, what was decided and "
             f"what did not work. The section «{PAUSED}» is there only if the user has stopped the work and given none since, as the skill "
             "`migrate` says. Save it even if little changed.")
@@ -171,6 +175,9 @@ def act(event, project, notes):
     role = role_of(project, notes)
     if event["hook_event_name"] == "PostToolUse":
         call, reply = event["tool_input"], event.get("tool_response")
+        if event.get("tool_name", "").endswith(names.TOOL):
+            told = names.renamed(call, project, notes)
+            return told and {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": f"[{project.name}] {told}"}}
         to = re.sub(r" \[\w+\]$", "", str(call.get("to") or call.get("session_id")))
         is_sent = not (isinstance(reply, dict) and reply.get("success") is False)
         if is_sent and notes.lead.exists() and to in (project.lead, *lead_of(notes).values()):

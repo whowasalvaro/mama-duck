@@ -163,7 +163,18 @@ class Case(unittest.TestCase):
         return made
 
 
-class Start(Case):
+class InApp(Case):
+    # A role with a state of its own, and one without.
+    TOPICS = {**SETTINGS, "roles": {"lead": {"writes": ["**"]}, "data": {"writes": ["notes/**"], "state": "work/state_data.md"}, "research": {"writes": ["notes/**"]}}}
+
+    def told_in_app(self, w, session, prompt=None, title=None, source="clear"):
+        """What a session of the app, that of the first letter, is told by a message or, without one, by a start, and the title it is given."""
+        event = {"hook_event_name": "UserPromptSubmit", "prompt": prompt} if prompt else {"hook_event_name": "SessionStart", "source": source}
+        given = (w.inside(start.act, session, host=f"local_{session[0]}", session_title=title, **event) or {}).get("hookSpecificOutput", {})
+        return given.get("additionalContext"), given.get("sessionTitle")
+
+
+class Start(InApp):
     def test_gives_the_role_and_the_state_at_every_start(self):
         w = self.world()
         for source in ("startup", "resume", "clear", "compact"):
@@ -318,15 +329,6 @@ class Start(Case):
         self.assertIsNone(w.hook("UserPromptSubmit", prompt="Role: lead\nCommit all."))
         self.assertIsNotNone(w.tool("Bash", command="git commit -m x"))
 
-    # A role with a state of its own, and one without.
-    TOPICS = {**SETTINGS, "roles": {"lead": {"writes": ["**"]}, "data": {"writes": ["notes/**"], "state": "work/state_data.md"}, "research": {"writes": ["notes/**"]}}}
-
-    def told_in_app(self, w, session, prompt=None, title=None, source="clear"):
-        """What a session of the app, that of the first letter, is told by a message or, without one, by a start, and the title it is given."""
-        event = {"hook_event_name": "UserPromptSubmit", "prompt": prompt} if prompt else {"hook_event_name": "SessionStart", "source": source}
-        given = (w.inside(start.act, session, host=f"local_{session[0]}", session_title=title, **event) or {}).get("hookSpecificOutput", {})
-        return given.get("additionalContext"), given.get("sessionTitle")
-
     def test_two_sessions_of_one_role_have_each_its_state(self):
         w = self.world(self.TOPICS)
         (w.root / "work").mkdir()
@@ -382,8 +384,9 @@ class Start(Case):
     def test_a_topic_changes_nothing_in_a_role_without_a_state(self):
         w = self.world(self.TOPICS)
         plain, more = self.told_in_app(w, "a1", "Role: research"), self.told_in_app(w, "b1", "Role: research: Asia & Pacific")
-        self.assertEqual(more, plain)
+        self.assertEqual(more[0], plain[0])
         self.assertIn("(STATE.md)", more[0])
+        self.assertEqual((plain[1], more[1]), ("research", "research: Asia & Pacific"), "but its name")
 
     def test_the_file_of_a_topic(self):
         w, file = self.world(self.TOPICS), "work/state_data{}.md"
@@ -437,6 +440,159 @@ class Start(Case):
         self.assertIn("The rest is in roles/lead.md", text)
         self.assertNotIn("last words", text)
         self.assertIn("é" * 3000 + "\n\n(Cut here", text)
+
+
+class Names(InApp):
+    """The names of the sessions of one role, as the one that directs gives them with a tool of the app."""
+    FIRST, MORE = "work/state_data.md", "work/state_data-charts.md"
+
+    def both(self, first="# State\n\nThe table is half done.\n", more="# State\n\nThe axis is drawn.\n", settings=InApp.TOPICS):
+        """The session that directs, `lead`, and two of `data`, the second one for the charts, each with its state."""
+        w = self.world(settings)
+        (w.root / "work").mkdir()
+        self.told_in_app(w, "l1", title="lead", source="startup")
+        self.told_in_app(w, "a1", "Role: data\nMake the table.")
+        self.told_in_app(w, "b1", "Role: data: charts\nDraw the chart.")
+        for file, text in ((self.FIRST, first), (self.MORE, more)):
+            if text is not None:
+                (w.root / file).write_text(text, "utf-8")
+        return w
+
+    def renames(self, w, session, title, by="l1"):
+        """What the one that renames the session of a letter is told."""
+        call = {"tool_name": "mcp__ccd_session_mgmt__set_session_title", "tool_input": {"session_id": f"local_{session}", "title": title}, "tool_response": "Renamed."}
+        return ((w.inside(end.act, by, host=f"local_{by[0]}", hook_event_name="PostToolUse", **call) or {}).get("hookSpecificOutput") or {}).get("additionalContext")
+
+    def states(self, w):
+        return {file.relative_to(w.root).as_posix(): file.read_text("utf-8") for file in (w.root / "work").iterdir()}
+
+    def test_the_first_one_is_called_by_what_it_does_and_keeps_its_state_over_a_clear(self):
+        w = self.both()
+        before = self.states(w)
+        self.assertIsNone(self.renames(w, "a", "data: viewer"))
+        self.assertIsNone(self.told_in_app(w, "a1", "Go on.", "data: viewer")[0], "nothing is new for it")
+        for session, title, file, text in (("a2", "data: viewer", self.FIRST, "The table is half done."), ("b2", "data: charts", self.MORE, "The axis is drawn.")):
+            told, given = self.told_in_app(w, session)
+            self.assertEqual(given, title, "after a clear the app does not say it")
+            self.assertIn(f"({file})\n\n# State\n\n{text}", told)
+            self.assertIsNone(self.told_in_app(w, session, title=title)[1])
+        self.assertEqual(self.states(w), before)
+
+    def test_a_name_given_before_its_first_message_stays(self):
+        w = self.world(self.TOPICS)
+        self.told_in_app(w, "l1", title="lead", source="startup")
+        self.told_in_app(w, "a1", source="startup")
+        self.renames(w, "a", "data: viewer")
+        told, given = self.told_in_app(w, "a1", "Role: data\nMake the table.")
+        self.assertEqual(given, "data: viewer")
+        self.assertIn(f"goes in {self.FIRST},", told)
+
+    def test_the_one_left_goes_on_from_the_state_of_the_role_with_what_the_other_left(self):
+        w = self.both()
+        self.renames(w, "a", "data: viewer")
+        said = self.renames(w, "b", "data")
+        self.assertIn("`data` is alone now, and its state is work/state_data.md, with what the others left at its end; work/state_data-charts.md went into it.", said)
+        joined = "# State\n\nThe axis is drawn.\n\n## Left by the first session of the role\n\n### State\n\nThe table is half done.\n"
+        self.assertEqual(self.states(w), {self.FIRST: joined})
+        told = self.told_in_app(w, "b1", "Go on.", "data")[0]
+        self.assertIn(f"({self.FIRST})\n\n# State\n\nThe axis is drawn.", told)
+        self.assertIn("This session is now the only one of its role, `data`, and its state is work/state_data.md. What the others left", told)
+        self.assertIsNone(self.told_in_app(w, "b1", "And now?", "data")[0], "told once")
+        told, given = self.told_in_app(w, "b2")
+        self.assertEqual(given, "data")
+        self.assertIn(f"({self.FIRST})\n\n# State\n\nThe axis is drawn.", told)
+        self.assertNotIn("one more session", told)
+
+    def test_the_first_one_left_gets_what_the_other_left(self):
+        w = self.both()
+        self.renames(w, "a", "data: viewer")
+        self.assertIn("with what the others left at its end; work/state_data-charts.md went into it.", self.renames(w, "a", "data"))
+        joined = "# State\n\nThe table is half done.\n\n## Left by the session `data: charts`\n\n### State\n\nThe axis is drawn.\n"
+        self.assertEqual(self.states(w), {self.FIRST: joined})
+        told = self.told_in_app(w, "a1", "Go on.", "data")[0]
+        self.assertIn("This session is now the only one of its role", told)
+        self.assertNotIn("The table is half done.", told, "it has the rest")
+        told, given = self.told_in_app(w, "a2")
+        self.assertEqual(given, "data")
+        self.assertIn("The axis is drawn.", told)
+        self.assertIsNone(self.renames(w, "a", "data"), "nothing is left to join")
+
+    def test_one_that_is_at_work_when_it_is_left_alone_saves_in_the_state_of_the_role(self):
+        w = self.both()
+        self.renames(w, "b", "data")
+        w.held(2000)
+        asked = str(w.inside(end.act, "b1", host="local_b", hook_event_name="Stop", save_due="0"))
+        self.assertIn("What the others left is at its end", asked)
+        self.assertIn(f"goes on from {self.FIRST} alone", asked)
+        call = {"tool_name": "Write", "tool_use_id": "call-1", "tool_input": {"file_path": str(w.root / self.FIRST)}}
+        self.assertIsNone(w.inside(write.act, "b1", host="local_b", **call))
+        self.assertEqual((w.base / "data/sessions/b1/saving").read_text("utf-8"), f"call-1 {self.FIRST}")
+
+    def test_states_that_are_not_there_or_empty(self):
+        for first, more, left, expected in ((None, "It is drawn.\n", "b", "It is drawn.\n"), ("Half.\n", None, "b", "## Left by the first session of the role\n\nHalf.\n"), ("", "It is drawn.\n", "b", "It is drawn.\n"),
+                                            ("Half.\n", "", "a", "Half.\n"), ("Half.\n", None, "a", "Half.\n"), ("", "", "b", "")):
+            w = self.both(first, more)
+            self.renames(w, left, "data")
+            self.assertEqual(self.states(w), {self.FIRST: expected}, (first, more, left))
+            self.assertIn(self.FIRST, self.told_in_app(w, f"{left}2")[0])
+
+    def test_what_the_other_left_paused_pauses_nobody(self):
+        w = self.both(more="## Paused\n\nUntil the user writes.\n\n```sh\n# a comment\n```\n")
+        self.renames(w, "a", "data")
+        self.assertIn("#### Paused\n\nUntil the user writes.\n\n```sh\n# a comment\n```\n", self.states(w)[self.FIRST])
+        self.assertNotRegex(self.states(w)[self.FIRST], r"(?m)^## Paused")
+
+    def test_only_the_session_that_directs_joins_states_and_only_those_of_the_role(self):
+        roles = {**self.TOPICS["roles"], "data-eu": {"writes": [], "state": "work/state_data-eu.md"}}
+        w = self.both(settings={**self.TOPICS, "roles": roles})
+        for name in ("eu", "old"):
+            (w.root / f"work/state_data-{name}.md").write_text(name, "utf-8")
+        before = self.states(w)
+        for session, title, by in (("a", "data", "b1"), ("a", "data: maps", "l1"), ("a", "holiday photos", "l1"), ("a", "research", "l1"), ("l", "lead", "l1"), ("unknown", "data", "l1")):
+            self.assertIsNone(self.renames(w, session, title, by), title)
+            self.assertEqual(self.states(w), before, title)
+        self.renames(w, "a", "data")
+        self.assertEqual({*before} - {*self.states(w)}, {self.MORE})
+        self.assertEqual([self.states(w)[f"work/state_data-{name}.md"] for name in ("eu", "old")], ["eu", "old"])
+
+    def test_a_title_changed_by_hand_is_left_as_it_is_and_the_state_too(self):
+        w = self.both()
+        self.assertEqual(self.told_in_app(w, "b1", "Go on.", "data"), (None, None))
+        told, given = self.told_in_app(w, "b2", title="data")
+        self.assertIsNone(given)
+        self.assertIn(f"({self.MORE})", told)
+
+    def test_a_role_without_a_state_has_its_names_and_no_file(self):
+        w = self.world(self.TOPICS)
+        before = {file for file in w.root.rglob("*")}
+        self.told_in_app(w, "l1", title="lead", source="startup")
+        self.told_in_app(w, "a1", "Role: research")
+        self.told_in_app(w, "b1", "Role: research: maps")
+        self.renames(w, "a", "research: pumps")
+        self.assertEqual([self.told_in_app(w, session)[1] for session in ("a2", "b2")], ["research: pumps", "research: maps"])
+        self.assertIsNone(self.renames(w, "b", "research"))
+        self.assertEqual(self.told_in_app(w, "b3")[1], "research")
+        self.assertEqual({file for file in w.root.rglob("*")}, before)
+
+    def test_a_role_taken_off_takes_the_name_too(self):
+        w = self.both()
+        self.renames(w, "a", "data: viewer")
+        self.told_in_app(w, "a1", "Role: none", "data: viewer")
+        self.assertEqual(self.told_in_app(w, "a1", "Role: data", "no role: data: viewer")[1], "data")
+
+    def test_the_user_may_want_one_session_for_each_role(self):
+        several, in_line = "Several of one role at once", "One session for each role"
+        for setting, says in (({}, several), ({"parallel": True}, several), ({"parallel": False}, in_line)):
+            w = self.world({**SETTINGS, **setting})
+            for env in ({}, {"CLAUDE_CODE_HOST_SESSION_ID": "local_lead"}):
+                told = w.briefing("lead", "s0", env=env)
+                self.assertEqual([part for part in (several, in_line) if part in told], [says], (setting, env))
+                self.assertEqual("data: charts" in told, says == several)
+                self.assertIn("What it may do.", told, "the rest stays")
+
+    def test_hooks_json_sends_the_tool_that_renames(self):
+        [entry] = json.loads((PLUGIN / "hooks/hooks.json").read_text("utf-8"))["hooks"]["PostToolUse"]
+        self.assertIn("mcp__ccd_session_mgmt__set_session_title", entry["matcher"].split("|"))
 
 
 class Away(Case):
@@ -571,7 +727,7 @@ class Settings(Case):
                 ({**SETTINGS, "lead": "boss"}, "boss"), ({**SETTINGS, "commits": ["leed"]}, "leed"),
                 ({"state": "S.md", "roles": SETTINGS["roles"]}, "lacks lead"), ({**SETTINGS, "warnAt": 3000}, "warnAt is over"),
                 ({**SETTINGS, "commits": [], "push": "yes"}, "push must be true or false"), ({**SETTINGS, "commits": [], "push": 1}, "push must be true or false"),
-                ({**SETTINGS, "push": True}, "lacks commits"), ({"state": "S.md", "outside": {}}, "lacks roles"),
+                ({**SETTINGS, "push": True}, "lacks commits"), ({**SETTINGS, "parallel": "no"}, "parallel must be true or false"), ({"state": "S.md", "outside": {}}, "lacks roles"),
                 ({**SETTINGS, "roles": {**SETTINGS["roles"], "research": {**role, "clearAt": 0}}}, "roles.research.clearAt must be 1 or more"),
                 ({**SETTINGS, "roles": {**SETTINGS["roles"], "research": {**role, "effort": 3}}}, "roles.research.effort must be a text"),
                 ({**SETTINGS, "outside": {"/srv/x/**" if os.name != "nt" else "C:/x/**": ["leed"]}}, "leed, which is not one of the roles"),
