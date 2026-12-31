@@ -1,4 +1,4 @@
-# Not prepared, on purpose: the case is the first run of `prepare`.
+# Not prepared, on purpose: the case is the first run of `nest`.
 cat > README.md <<'END'
 # Seed library
 

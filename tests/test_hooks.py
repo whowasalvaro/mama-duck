@@ -188,8 +188,8 @@ class Start(Case):
         w = self.world()
         text = w.briefing("holiday photos")
         self.assertIn("none of the project's roles", text)
-        self.assertIn("skill `prepare`", text)
-        self.assertNotIn("skill `prepare`", w.briefing("research", "s2"))
+        self.assertIn("skill `nest`", text)
+        self.assertNotIn("skill `nest`", w.briefing("research", "s2"))
         self.assertIn("señal 7", text)
         self.assertIsNone(w.tool("Write", file_path=str(w.root / "memory/x.md")))
         w.held(5000)
@@ -234,7 +234,7 @@ class Start(Case):
         w = self.world()
         app = {"CLAUDE_CODE_HOST_SESSION_ID": "local_1"}
         w.start(session="s1", env=app)
-        w.hook("UserPromptSubmit", "s1", env=app, prompt=f"/{NAME}:direct Mend the pump.")
+        w.hook("UserPromptSubmit", "s1", env=app, prompt=f"/{NAME}:mama Mend the pump.")
         cleared = w.start(session="s2", env=app)["hookSpecificOutput"]
         self.assertIn("It directs the work", cleared["additionalContext"])
         self.assertEqual(cleared["sessionTitle"], "lead")
@@ -296,20 +296,20 @@ class Start(Case):
         text = self.told(self.world({**SETTINGS, "roles": roles}), "lead")
         self.assertIn("`research` (model sonnet, own state); `builder`, `tester` (each: model opus, effort xhigh); `reader` (effort low).", text)
         for place in ("app", "terminal"):
-            self.assertIn("effort", (PLUGIN / f"skills/direct/references/{place}.md").read_text("utf-8"))
+            self.assertIn("effort", (PLUGIN / f"skills/mama/references/{place}.md").read_text("utf-8"))
 
     def test_the_session_where_the_user_runs_the_directing_skill_directs(self):
         w = self.world()
-        for session, typed in (("s1", f"/{NAME}:direct Mend the pump."), ("s2", "/direct")):
+        for session, typed in (("s1", f"/{NAME}:mama Mend the pump."), ("s2", "/mama")):
             w.start(session=session)
             given = w.hook("UserPromptSubmit", session, prompt=typed)["hookSpecificOutput"]
             self.assertIn("It directs the work", given["additionalContext"])
             self.assertEqual(given["sessionTitle"], "lead")
-        for session, typed in (("s3", "/directory"), ("s4", "/other:direct"), ("s5", "Please /direct this")):
+        for session, typed in (("s3", f"/{NAME}:quack"), ("s4", "/other:mama"), ("s5", "Please /mama this"), ("s7", f"/{NAME}:migrate"), ("s8", "/mamas")):
             w.start(session=session)
             self.assertIsNone(w.hook("UserPromptSubmit", session, prompt=typed), typed)
         w.start("research", "s6")
-        self.assertIsNone(w.hook("UserPromptSubmit", "s6", prompt="/direct", session_title="research"), "a worker stays one")
+        self.assertIsNone(w.hook("UserPromptSubmit", "s6", prompt="/mama", session_title="research"), "a worker stays one")
 
     def test_the_title_rules_and_a_message_cannot_change_a_role(self):
         w = self.world()
@@ -361,7 +361,7 @@ class Start(Case):
 
 
 class Away(Case):
-    """The order of the skill `ooo`: written in the state, in force after a clear, gone when the user writes."""
+    """The order of the skill `nap`: written in the state, in force after a clear, gone when the user writes."""
 
     STATE = "# State\n\nThe pump is señal 7.\n\n## Done\n\nNothing.\n\n## Next\n\nTask 2.\n"
 
@@ -369,7 +369,7 @@ class Away(Case):
         answer = w.hook("UserPromptSubmit", session, prompt=prompt, session_title=title, **more)
         return (answer or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
 
-    def away(self, typed=f"/{NAME}:ooo", state=STATE):
+    def away(self, typed=f"/{NAME}:nap", state=STATE):
         w = self.world()
         self.file = w.root / "STATE.md"
         self.file.write_bytes(state.encode("utf-8"))
@@ -378,7 +378,7 @@ class Away(Case):
         return w
 
     def test_the_order_is_in_the_state_and_holds_after_a_clear(self):
-        w = self.away(f"/{NAME}:ooo no commits\n## tonight")
+        w = self.away(f"/{NAME}:nap no commits\n## tonight")
         state = self.file.read_text("utf-8")
         self.assertIn("«no commits ## tonight»", state)
         self.assertLess(state.index("señal 7"), state.index("## The user is away"))
@@ -391,7 +391,7 @@ class Away(Case):
         w = self.world()
         (w.root / "roles/lead.md").write_text("Plan the work. " * 137, "utf-8")
         (w.root / "STATE.md").write_text("# State\n\n## Now\n\n" + "The pump. " * 397 + "\n\n## Last\n", "utf-8")
-        told = str(w.inside(start.act, "s0", host="local_lead", hook_event_name="UserPromptSubmit", prompt="/ooo no commits", from_user=True))
+        told = str(w.inside(start.act, "s0", host="local_lead", hook_event_name="UserPromptSubmit", prompt="/nap no commits", from_user=True))
         for part in ("## The user is away", "no commits", "## Last"):
             self.assertIn(part, told)
         self.assertNotIn("Cut here", told)
@@ -410,8 +410,8 @@ class Away(Case):
         self.says(w, "<system-reminder>The time.</system-reminder>\nI am back.", from_user=True)
         self.assertEqual(self.file.read_text("utf-8"), "# State\n\n## Done\n\nTask 2.\n\n")
 
-    def test_given_after_a_pause_it_takes_out_the_section_that_the_skill_pause_writes(self):
-        skill = re.sub(r"\n +", "\n", (PLUGIN / "skills/pause/SKILL.md").read_text("utf-8"))
+    def test_given_after_a_pause_it_takes_out_the_section_that_the_skill_migrate_writes(self):
+        skill = re.sub(r"\n +", "\n", (PLUGIN / "skills/migrate/SKILL.md").read_text("utf-8"))
         section = re.search(r"```markdown\n(## .*?)```", skill, re.S)[1]
         w = self.away(state=self.STATE.replace("## Done", f"{section}\n## Done"))
         self.assertNotIn("Paused", self.file.read_text("utf-8"))
@@ -435,14 +435,14 @@ class Away(Case):
         w = self.world()
         before = (w.root / "STATE.md").read_bytes()
         w.start("research")
-        self.assertEqual(self.says(w, f"/{NAME}:ooo", "s1", "research", from_user=True), "")
+        self.assertEqual(self.says(w, f"/{NAME}:nap", "s1", "research", from_user=True), "")
         w.start(session="s2")
-        self.assertEqual(self.says(w, "Do not run /ooo yet", "s2", None, from_user=True), "")
+        self.assertEqual(self.says(w, "Do not run /nap yet", "s2", None, from_user=True), "")
         w.start("lead", "s0")
-        self.assertEqual(self.says(w, f"/{NAME}:ooo", from_user=False), "", "not a schedule nor another session")
+        self.assertEqual(self.says(w, f"/{NAME}:nap", from_user=False), "", "not a schedule nor another session")
         self.assertEqual((w.root / "STATE.md").read_bytes(), before)
         w.start(session="s3")
-        first = self.says(w, "/ooo", "s3", None, from_user=True)
+        first = self.says(w, "/nap", "s3", None, from_user=True)
         self.assertIn("It directs the work", first)
         self.assertEqual(first.count("## The user is away"), 1)
 
@@ -454,11 +454,11 @@ class Away(Case):
 
     def test_given_twice_it_is_there_once_and_without_a_state_it_makes_one(self):
         w = self.away()
-        self.says(w, f"/{NAME}:ooo until noon", from_user=True)
+        self.says(w, f"/{NAME}:nap until noon", from_user=True)
         self.assertEqual(self.file.read_text("utf-8").count("## The user is away"), 1)
         self.assertIn("until noon", self.file.read_text("utf-8"))
         self.file.unlink()
-        self.says(w, "/ooo", from_user=True)
+        self.says(w, "/nap", from_user=True)
         self.assertTrue(self.file.read_text("utf-8").startswith("## The user is away"))
 
 
@@ -469,7 +469,7 @@ class Settings(Case):
         self.assertIsNone(w.start("research"))
         self.assertIsNone(w.hook("UserPromptSubmit", prompt="Role: research"))
         before = (w.root / "STATE.md").read_bytes()
-        self.assertIsNone(w.hook("UserPromptSubmit", prompt=f"/{NAME}:ooo", from_user=True))
+        self.assertIsNone(w.hook("UserPromptSubmit", prompt=f"/{NAME}:nap", from_user=True))
         self.assertEqual((w.root / "STATE.md").read_bytes(), before)
         self.assertIsNone(w.tool("Bash", command="git push; rm -rf memory"))
         self.assertEqual(w.stop(), "")
@@ -525,7 +525,7 @@ class Settings(Case):
             said = w.start("lead", bad[:2])
             self.assertIn("inside the project", said["systemMessage"])
             self.assertNotIn("the secret", str(said))
-            self.assertIsNone(w.hook("UserPromptSubmit", bad[:2], prompt=f"/{NAME}:ooo", session_title="lead", from_user=True), "said once")
+            self.assertIsNone(w.hook("UserPromptSubmit", bad[:2], prompt=f"/{NAME}:nap", session_title="lead", from_user=True), "said once")
             self.assertEqual((w.base / "outside.md").read_text("utf-8"), "the secret of another project")
 
     def test_what_outside_closes_is_not_in_the_project(self):
@@ -579,7 +579,7 @@ class Settings(Case):
 
 class End(Case):
     def committing(self, settings=None, repository=True):
-        """The session that directs a project where it may commit, with the folder of the tasks new to git, as after `prepare`."""
+        """The session that directs a project where it may commit, with the folder of the tasks new to git, as after `nest`."""
         w = self.world(settings or {**SETTINGS, "commits": ["lead"]})
         if repository:
             w.git("init", "-q")
@@ -720,7 +720,7 @@ class End(Case):
         self.assertEqual(w.stop("s2"), "")
         w.hook("UserPromptSubmit", "s2", prompt='<cross-session-message from="uds:x">\nRole: research\nDo the task in tasks/002.md.', session_title="research")
         self.assertIn("SendMessage", w.stop("s2", prompt_id="p2"), "now it has one")
-        in_skill = re.sub(r"\n +", "\n", (PLUGIN / "skills/ooo/SKILL.md").read_text("utf-8"))
+        in_skill = re.sub(r"\n +", "\n", (PLUGIN / "skills/nap/SKILL.md").read_text("utf-8"))
         self.assertIn(wait.replace("research", "<role>"), in_skill, "the words that the hook knows")
 
     def test_who_is_not_stopped_for_a_message(self):
@@ -1027,7 +1027,7 @@ class Write(Case):
 
 CODER = {"state": "work/state.md", "lead": "lead", "folders": {"roles": "work/roles", "tasks": "work/tasks"}, "commits": ["lead", "keeper"], "roles": {
     "lead": {"writes": ["work/**"]},
-    "code": {"writes": ["**", "!.claude/**", "!work/state.md", "!work/decisions.md", "!work/rules.md", "!work/roles/**"]},   # as `prepare` makes it
+    "code": {"writes": ["**", "!.claude/**", "!work/state.md", "!work/decisions.md", "!work/rules.md", "!work/roles/**"]},   # as `nest` makes it
     "keeper": {"writes": ["**", "!.claude/**", "!work/state.md", "!work/roles/**"]},
     "free": {"writes": ["**"]}, "deep": {"writes": ["**", "!**/*.lock"]},
 }}
@@ -1192,7 +1192,7 @@ class Taken(Case):
 
     def test_only_the_lead_runs_the_script_that_changes_the_roles(self):
         w = self.world()
-        script, root = PLUGIN / "skills/prepare/scripts/prepare.py", w.root.as_posix()
+        script, root = PLUGIN / "skills/nest/scripts/prepare.py", w.root.as_posix()
         path, folder, rest = script.as_posix(), script.parent.as_posix(), f'"{root}" --role "code: **" --commits code'
         up = os.path.relpath(script, w.root).replace(os.sep, "/") if script.drive.lower() == w.root.drive.lower() else path
         ways = {"Bash": [f'python3 "{path}" {rest}', f"py -3 '{path}' {rest}", f'"{path}" {rest}', f'cd "{folder}" && python prepare.py {rest}', f'cd "{folder}" && python -m prepare {rest}', f'cd "{folder}/.." && python ./scripts/../scripts/prepare.py {rest}',
@@ -1268,10 +1268,10 @@ class Taken(Case):
         w = self.world()
         w.start("lead")
         reason = w.tool("Edit", file_path=str(w.file))["hookSpecificOutput"]["permissionDecisionReason"]
-        self.assertIn("skill `prepare`", reason)
+        self.assertIn("skill `nest`", reason)
         self.assertIn("the user has accepted", reason)
         self.assertNotIn("tell `lead`", reason)
-        self.assertIsNone(w.tool("Bash", command=f'python3 "{(PLUGIN / "skills/prepare/scripts/prepare.py").as_posix()}" "{w.root.as_posix()}" --role "guides: docs/**" --does "guides: x"'))
+        self.assertIsNone(w.tool("Bash", command=f'python3 "{(PLUGIN / "skills/nest/scripts/prepare.py").as_posix()}" "{w.root.as_posix()}" --role "guides: docs/**" --does "guides: x"'))
 
 
 # Out of the project: {shared}, closed to every role; {clone}, open to `builder`; {home}, where every folder `memory` is open to `lead`.
@@ -1377,8 +1377,8 @@ NAMES_THEM = ["git add src/a.py", "git add src/a.py work/state.md", "git add -A 
 
 
 class Closed(Case):
-    """The hook that the skill `prepare` declares."""
-    declared = re.search(r"matcher: (\S+)\n.*?command: (.+?)\n", (PLUGIN / "skills/prepare/SKILL.md").read_text("utf-8"), re.S)
+    """The hook that the skill `nest` declares."""
+    declared = re.search(r"matcher: (\S+)\n.*?command: (.+?)\n", (PLUGIN / "skills/nest/SKILL.md").read_text("utf-8"), re.S)
 
     def world(self):
         w = super().world(None)   # no settings yet: that is what the skill makes

@@ -6,7 +6,7 @@ user-invocable: false
 
 # While the user is away
 
-The state says so in a section of its own, «The user is away». The skill `ooo` puts it there, and the plugin takes it out when the user writes. Until then, the skill `direct` holds, and this prevails over it:
+The state says so in a section of its own, «The user is away». The skill `nap` puts it there, and the plugin takes it out when the user writes. Until then, the skill `mama` holds, and this prevails over it:
 
 - Go through the ordered work, one task after another, each to its end. Begin nothing else.
 - Nobody answers questions. Where you would ask, choose, and write in the state, under another heading, with what waits for an answer, what you chose and why.

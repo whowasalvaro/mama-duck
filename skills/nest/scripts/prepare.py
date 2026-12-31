@@ -201,7 +201,7 @@ def main():
         return
     lines += fill(options, project)
     print("\n".join(f"{what}: {file}" for what, file in lines))
-    print(f"The settings are valid. To begin: /{project.name}:direct <what you want done>")
+    print(f"The settings are valid. To begin: /{project.name}:mama <what you want done>")
 
 
 if __name__ == "__main__":

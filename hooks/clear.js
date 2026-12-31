@@ -1,6 +1,6 @@
 // Clears a long session as a turn ends, once it has saved the project's state,
 // then starts it again from that state. With the tool `clear`, which it gives to
-// Claude for the skill `pause`, it clears one of any length. Whether the session
+// Claude for the skill `migrate`, it clears one of any length. Whether the session
 // then goes on or waits is for the state to say: this module cannot tell whether
 // the user has paused the work.
 //
@@ -86,7 +86,7 @@ async function giveTool($, project) {
     name: 'clear',
     description:
       'Clears this session when its turn ends. Only for when the user asks to clear it, and once its state is saved ' +
-      'in this same turn, as the skill `pause` says. The user has some seconds to cancel it. ' +
+      'in this same turn, as the skill `migrate` says. The user has some seconds to cancel it. ' +
       'Afterwards the session has its role and the state again, and goes on from there or, if the state says that the work is paused, waits.',
   })
 }

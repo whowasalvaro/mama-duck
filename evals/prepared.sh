@@ -15,7 +15,7 @@ plugin=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 prepared() {   # prepared --goal "..." [more options of prepare.py]
   if [ ! -d "$plugin/skills" ]; then mkdir -p work/tasks; return; fi
   for python in py python3 python; do
-    "$python" -B "$plugin/skills/prepare/scripts/prepare.py" . "$@" \
+    "$python" -B "$plugin/skills/nest/scripts/prepare.py" . "$@" \
       --role "research: work/notes/**" --does "research: You find things out: in the project's files, in documents, on the web if the task allows it." \
       --role "build: **" --does "build: You make and change the project's files: code, text, data, whatever the task asks for." && return
   done

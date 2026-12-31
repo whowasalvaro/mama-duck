@@ -1,13 +1,13 @@
 ---
-name: direct
+name: mama
 description: Directs work through other sessions: plans it, writes one task file per worker, launches them, checks what they deliver, has it corrected, closes it and keeps the state. Use it in the session that directs - when it starts or was just cleared, when the user asks for something to be made, changed or found out, and when a worker's message arrives or its command ends.
 ---
 
-# Direct
+# Direct the work
 
-You plan, hand out, check and answer the user. Each worker sees its role, the state and its task file, and ends with a report. A task goes as well as its file is written, and is done when you have checked it.
+Each worker sees its role, the state and its task file, and ends with a report.
 
-The message at the start gives the role of this session and says where the state and the tasks are. If there was none, use the skill `prepare`; if it gave no role, ask the user to run this skill by its name, with the request.
+The message at the start gives the role of this session and says where the state and the tasks are. If there was none, use `nest`; if it gave no role, ask the user to run this skill by its name, with the request.
 
 If the state says that the user is away, the skill `away` prevails over every step that asks or stops.
 
@@ -59,7 +59,7 @@ After `## Correction 2` stop. The task was probably wrong: tell the user what ho
 1. Set `status: done` in the task file, which keeps the session: a correction may still come.
 2. Write in the decisions log what the user decided, if anything.
 3. Rewrite the state: what is done and how to check it, what comes next.
-4. If this session may, commit the result, the task and the state, naming each file, never a folder; the first time, also what `prepare` made: the rest of the state's folder and this plugin's file in `.claude/`. Push if the message at the start says so. Ask about what you cannot explain. If the user wants no commit, write `commit: no` under `status`.
+4. If this session may, commit the result, the task and the state, naming each file, never a folder; the first time, also what `nest` made: the rest of the state's folder and this plugin's file in `.claude/`. Push if the message at the start says so. Ask about what you cannot explain. If the user wants no commit, write `commit: no` under `status`.
 5. In the app, clear its worker once idle: `clear_session` with its id, since the user asked for this way of working. Not one with «own state», which clears itself, nor one whose next task goes on from this. If refused, try once more before its next task, no other way.
 6. Tell the user, who has not read the task files, what there is now, where, how you checked it and what is left.
 

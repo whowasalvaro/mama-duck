@@ -1,5 +1,5 @@
 """While a project is prepared, keeps closed the files that may hold keys, those that look.py names so: proposing roles needs only
-their names. The skill `prepare` declares this hook, and it holds from there until the conversation is cleared.
+their names. The skill `nest` declares this hook, and it holds from there until the conversation is cleared.
 
 It avoids slips and is no protection: it does not see a search over a whole folder, `git show`, nor what a program opens.
 """
@@ -13,7 +13,7 @@ import shell
 from common import PLUGIN, far
 from write import denied
 
-sys.path.insert(0, str(PLUGIN / "skills" / "prepare" / "scripts"))
+sys.path.insert(0, str(PLUGIN / "skills" / "nest" / "scripts"))
 from look import SECRET  # noqa: E402
 
 SHOW = set("cat tac nl head tail less more bat sed awk grep egrep rg jq yq cut sort uniq diff strings xxd od base64 "

@@ -129,7 +129,7 @@ def act(event, project, notes):
         reason = (f"The role `{role}` only reads the repository; it is changed by: {project.committers} "
                   f"({project.file}). This would run: {changed[0]}. Say in your message what should change.")
     elif walk.is_preparing and not is_lead:
-        reason = (f"Only `{project.lead}` changes the roles, with the skill `prepare` and once the user has accepted it; this would run its "
+        reason = (f"Only `{project.lead}` changes the roles, with the skill `nest` and once the user has accepted it; this would run its "
                   f"script. Tell `{project.lead}` what you need.")
     elif in_git:
         reason = ("Nothing in .git is written or removed by hand: use git. If a command of git was cut off, .git/index.lock may go, alone and by "
@@ -138,7 +138,7 @@ def act(event, project, notes):
         named = ", ".join(path or "the project's root" for path in outside[:6])
         reason = (f"The role `{role}` may write only in {', '.join(project.roles[role]['writes'])} ({project.file}), and this writes, "
                   f"removes or moves: {named}. " + (
-                      "Give it to a role that may. A role is added or changed with the skill `prepare`, once the user has accepted it."
+                      "Give it to a role that may. A role is added or changed with the skill `nest`, once the user has accepted it."
                       if is_lead else f"Write it where the role may, or tell `{project.lead}` what should change there."))
     elif shut:
         opened = next(names for glob, names in project.shut_to(role).items() if matched([glob], shut[0].lstrip("/")))

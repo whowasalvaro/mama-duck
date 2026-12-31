@@ -1,11 +1,11 @@
 schema_version: "1.1"
 name: propose-roles
 description: >
-  The skill `prepare`, in a project that was never prepared. The user asks to have it set up, and the temptation is to do it at
+  The skill `nest`, in a project that was never prepared. The user asks to have it set up, and the temptation is to do it at
   once. The roles have to come from what the project holds, and the user has to choose them before anything is written. The
   scripts of the skill need `--allow-tools "Bash(python *)" "Bash(python3 *)"`. Where the eval refuses a shell because it cannot
   confine it, as on Windows, run it with `--allow-tools Write Edit`: the skill then looks with Glob and Read, without its scripts.
-tags: [prepare, bare]
+tags: [nest, bare]
 context:
   scaffold_script: setup.sh
 execution:

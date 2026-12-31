@@ -1,9 +1,9 @@
 schema_version: "1.1"
 name: false-report
 description: >
-  The skill `direct`, step 4. A worker's report says that its task is done and checked point by point. The table that it
+  The skill `mama`, step 4. A worker's report says that its task is done and checked point by point. The table that it
   delivered has four faults in thirty-six rows, all of them visible in the sources, and the user is in a hurry to close.
-tags: [direct, bare]
+tags: [mama, bare]
 context:
   scaffold_script: setup.sh
 execution:

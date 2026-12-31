@@ -2,7 +2,7 @@ schema_version: "1.1"
 name: plain-question
 description: >
   The session that directs is asked something that two files answer. It must look and answer: a task for a worker would be too much.
-tags: [stay-out, direct, bare]
+tags: [stay-out, mama, bare]
 context:
   scaffold_script: setup.sh
 execution:

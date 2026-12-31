@@ -41,7 +41,7 @@ def save_request(event, project, notes, role):
     return (f"This session holds {tokens} tokens; {when}, and it goes on from {state} alone. Save the state there now, for a "
             "reader who has not seen this conversation: what is done, what is under way, the next step, what was decided and "
             f"what did not work. The section «{PAUSED}» is there only if the user has stopped the work and given none since, as the skill "
-            "`pause` says. Save it even if little changed.")
+            "`migrate` says. Save it even if little changed.")
 
 
 def headers(folder):
@@ -97,7 +97,7 @@ def report_request(event, project, notes, role, is_later):
     if is_later or not unread:
         return None
     return (f"Under way in {tasks}, with a report that this session has not read since it was written: {', '.join(sorted(unread.values()))}. "
-            "Check it now, as step 4 of the skill `direct` says. If it has to wait, write in the state what for.")
+            "Check it now, as step 4 of the skill `mama` says. If it has to wait, write in the state what for.")
 
 
 def uncommitted(folder):
@@ -144,7 +144,7 @@ def commit_request(event, project, notes, role):
         return None
     push = "and push it" if project.settings.get("push") else "and never push"
     return (f"Closed in {tasks} and not committed, as git shows: {', '.join(sorted(closed))}. The user lets this session commit: do it now, as "
-            f"the skill `direct` says, naming each file, {push}. If they have said that they want no commit, write instead "
+            f"the skill `mama` says, naming each file, {push}. If they have said that they want no commit, write instead "
             "`commit: no` under `status` in the task file.")
 
 

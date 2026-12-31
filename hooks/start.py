@@ -4,7 +4,7 @@ The role is the session's title, or what the title says before a colon: `claude 
 the desktop app. The app gives the title only after the first message, of a new session and of one that its tool `clear_session`
 cleared. So a first message that opens with the line `Role: <role>` names it too, and the role is also kept under the app's id of
 the session, which outlives a clear. This hook runs on each message as well: a session that learns its role late still gets it. A
-session where the user runs the skill `direct` or `ooo` by its name, with no role yet, is the one that directs the work. There,
+session where the user runs the skill `mama` or `nap` by its name, with no role yet, is the one that directs the work. There,
 this hook also gives and ends the order to work while the user is away.
 
 The user takes the role off with the message `Role: none`. The title that gave it counts no more, until another one gives a role.
@@ -22,7 +22,7 @@ ROLE_LINE = re.compile(rf"\s*(?:{FROM_SESSION}[^>]*>\s*)?Role:\s*([\w.-]*\w)", r
 BEFORE = re.compile(r"(\s*<(system-reminder|artifact-(?:view|start)-context)\b.*?</\2>)*\s*", re.S)   # put by the app: reminders, and what is on screen
 # What the desktop app puts before the first message of a session that another one started, up to the line TASK.
 BACKGROUND, TASK = "Background (from the session that started this one):\n", "\nTask:\n"
-NO_TASK = re.compile(r"^No task yet\b", re.I | re.M)   # as the skill `ooo` has it written to a worker that is to wait
+NO_TASK = re.compile(r"^No task yet\b", re.I | re.M)   # as the skill `nap` has it written to a worker that is to wait
 
 
 def written(prompt):
@@ -33,7 +33,7 @@ def written(prompt):
 
 def role_named(project, prompt):
     """The role that a message gives to a session that has none, or None."""
-    if re.match(rf"\s*/({re.escape(project.name)}:)?(direct|ooo)(\s|$)", prompt):
+    if re.match(rf"\s*/({re.escape(project.name)}:)?(mama|nap)(\s|$)", prompt):
         return project.lead
     line = ROLE_LINE.match(written(prompt))
     return line and line[1]
@@ -67,7 +67,7 @@ def launching():
     """How the session that directs starts the others: with the tools of the desktop app, or from the command line. It is given
     here because Claude would have to ask before it reads a file of the plugin."""
     place = "app" if os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") else "terminal"
-    return (PLUGIN / "skills" / "direct" / "references" / f"{place}.md").read_text("utf-8").strip()
+    return (PLUGIN / "skills" / "mama" / "references" / f"{place}.md").read_text("utf-8").strip()
 
 
 def workers(project):
@@ -105,7 +105,7 @@ def briefing(project, role):
     if "tasks" in folders:
         about.append(f"The task files are in {folders['tasks']}.")
     if role in (None, project.lead) and project.roles:
-        about.append("A role is added or changed, this session's own too, only with the skill `prepare` and once the user has accepted it.")
+        about.append("A role is added or changed, this session's own too, only with the skill `nest` and once the user has accepted it.")
     if "language" in settings:
         about.append(f"Replies to the user are in {settings['language']}.")
 

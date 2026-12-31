@@ -35,7 +35,7 @@ WILD = re.compile(r"[*?\[]")
 INLINE_TAKES = re.compile(r"unlink|\brename|\b(rm|remove|delete)\w*\s*\(", re.I)
 INLINE_FILES = re.compile(r"unlink|\brm(dir|tree)?(Sync|_rf?)?\s*\(")   # these remove files, and nothing else is called so
 BLOCKS = {"if", "elseif", "foreach", "for", "while", "until", "switch", "=", "return"}   # in PowerShell, a ( after them is no argument
-PREPARE = "/skills/prepare/scripts/prepare.py"         # in this plugin: it changes the roles
+PREPARE = "/skills/nest/scripts/prepare.py"         # in this plugin: it changes the roles
 READERS = set("""cat head tail less more wc ls stat file grep egrep fgrep rg diff cmp echo printf test [ sed awk git find sha1sum sha256sum md5sum
     dir type gc get-content gci get-childitem get-item test-path select-string sls write-output write-host cd""".split())
 PASSES = {"grep": "viEFPxwz", "egrep": "viwx", "fgrep": "viwx", "sort": "runzfV", "uniq": "diuz", "head": "nz0-9", "tail": "nz0-9"}   # what gives some of the names that it gets

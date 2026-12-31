@@ -12,7 +12,7 @@ allowed-tools:
 
 Only look: write no file, and start, message, stop or clear no session. Say nothing before the drawing.
 
-1. **Is the project prepared?** Read this plugin's settings, `.claude/<name of the plugin>.json`. If there is no such file, reply with one line, that the project must be prepared first, with the skill `prepare`, and end the turn.
+1. **Is the project prepared?** Read this plugin's settings, `.claude/<name of the plugin>.json`. If there is no such file, reply with one line, that the project must be prepared first, with the skill `nest`, and end the turn.
 
 2. **Who is open.** The tool `list_sessions` of the desktop app (if it is not loaded, `ToolSearch` with `select:mcp__ccd_session_mgmt__list_sessions`) gives the other sessions. Those of this project have its folder as `cwd`, and those with a role have as title, or before a colon in it, one of the `roles` of the settings. Leave out the rest, and the roles that have no session. This session counts too, if it has a role. Without that tool, only those with a session or a task under way in the state.
 

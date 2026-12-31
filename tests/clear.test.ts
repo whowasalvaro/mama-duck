@@ -369,7 +369,7 @@ test('says that the clearAt of a role is not valid', async ($, on) => {
   expect(w.toasts[0]).toContain('not valid')
 })
 
-// The tool with which the skill `pause` clears a session of any length.
+// The tool with which the skill `migrate` clears a session of any length.
 const clearTool = (w: { name: string }) => () => `mcp__${w.name}__clear`   // the name is known once the plugin is loaded
 
 test('clears a short session that the user asked to clear, once', async ($, on) => {

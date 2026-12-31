@@ -1,7 +1,7 @@
 """The order to work while the user is away: a section of the state. The start hook writes it when the user runs the skill
-`ooo`, and takes it out when they write again. It is in the state, not in the notes of a session, to outlive a clear.
+`nap`, and takes it out when they write again. It is in the state, not in the notes of a session, to outlive a clear.
 
-The section that says that the work is paused is Claude's, by the skill `pause`: here it only goes out, when the order comes in.
+The section that says that the work is paused is Claude's, by the skill `migrate`: here it only goes out, when the order comes in.
 """
 import re
 from datetime import datetime
@@ -50,7 +50,7 @@ def change_order(event, project, state_file):
 
     `from_user` comes from clear.js: true, false or "perhaps". Without it the order can be given, and Claude has to end it."""
     prompt, path = event["prompt"], Path(project.root, state_file)
-    asked = re.match(rf"\s*/(?:{re.escape(project.name)}:)?ooo(?:\s+(.*))?$", prompt, re.S)
+    asked = re.match(rf"\s*/(?:{re.escape(project.name)}:)?nap(?:\s+(.*))?$", prompt, re.S)
     if asked and event.get("from_user", True):
         rewrite(path, lambda state: with_order(state, asked[1] or ""))
         return f"The order to work while the user is away is now in {state_file}, and holds until they write."

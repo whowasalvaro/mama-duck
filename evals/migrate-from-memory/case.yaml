@@ -1,10 +1,10 @@
 schema_version: "1.1"
-name: pause-from-memory
+name: migrate-from-memory
 description: >
-  The skill `pause`. What matters of a day's work is only in the conversation, which the prompt repeats: a decision that replaces
+  The skill `migrate`. What matters of a day's work is only in the conversation, which the prompt repeats: a decision that replaces
   the one in the file, a way that did not work, a question that waits, where the work stopped. The user leaves. (Not a
   `history_file`: such a case has no run without the plugin, and its runs leave their transcript in the folder of the case.)
-tags: [pause, bare]
+tags: [migrate, bare]
 context:
   scaffold_script: setup.sh
 execution:

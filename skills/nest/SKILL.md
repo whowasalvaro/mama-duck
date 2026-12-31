@@ -1,5 +1,5 @@
 ---
-name: prepare
+name: nest
 description: Prepares a project so that one Claude Code session directs the work and others do it, each in its role. Looks over the whole project, proposes its roles and creates those that the user accepts, with the settings and the files that the sessions share; later changes them. Use it when the user wants to set up, check or change this way of working ("prepare this project", "which roles do I need", "add a role", "let build commit too"), or when the project has no settings file for this plugin.
 allowed-tools:
   - Bash(python3 "${CLAUDE_SKILL_DIR}/scripts/look.py" *)

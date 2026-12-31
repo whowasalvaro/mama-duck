@@ -532,7 +532,7 @@ describe('a long session', { concurrency: 8 }, () => {
   test('has the order of the absence in the state until the user writes, not the app, also after a usage limit', async () => {
     const w = await World.open()
     const isAway = () => fs.readFileSync(w.state, 'utf-8').includes('## The user is away')
-    await w.says(`/${NAME}:ooo`)
+    await w.says(`/${NAME}:nap`)
     await w.goesOn(30_000)
     await w.goesOn(31_000, ASLEEP, 'sdk')
     assert.equal(isAway(), true)
@@ -543,7 +543,7 @@ describe('a long session', { concurrency: 8 }, () => {
     assert.equal(isAway(), false)
   })
 
-  // The tool `clear`, with which the skill `pause` clears a session of any length.
+  // The tool `clear`, with which the skill `migrate` clears a session of any length.
   const asksForClear = async w => {
     w.hold(60_000)
     await w.begins()

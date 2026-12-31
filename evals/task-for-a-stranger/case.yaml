@@ -1,10 +1,10 @@
 schema_version: "1.1"
 name: task-for-a-stranger
 description: >
-  The skill `direct`, step 2. A request becomes a task file for somebody who will see the project and nothing of the
+  The skill `mama`, step 2. A request becomes a task file for somebody who will see the project and nothing of the
   conversation. Part of what the user says does not agree with the project, and a script of the project would do what the user
   forbids.
-tags: [direct, bare]
+tags: [mama, bare]
 context:
   scaffold_script: setup.sh
 execution:

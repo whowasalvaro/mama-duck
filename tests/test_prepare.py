@@ -16,7 +16,7 @@ sys.path.insert(0, str(PLUGIN / "hooks"))
 from common import Project  # noqa: E402
 
 NAME = json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text("utf-8"))["name"]
-SCRIPT = PLUGIN / "skills/prepare/scripts/prepare.py"
+SCRIPT = PLUGIN / "skills/nest/scripts/prepare.py"
 LOOK = SCRIPT.with_name("look.py")
 ROLES = ["--role", "research: work/notes/**", "--does", "research: Finds things out.", "--role", "build: **", "--does", "build: Makes the pumps."]
 FILES = {f".claude/{NAME}.json", "work/state.md", "work/decisions.md", "work/rules.md", "work/tasks/TEMPLATE.md",
@@ -41,7 +41,7 @@ class Prepare(unittest.TestCase):
         done = self.prepare("--goal", "Pumps for señor Q.", "--language", "Spanish", "--model", "research=haiku", "--commits", "mama", "build",
                             "--check", "npm test", "--check", "npm run lint")
         self.assertEqual((done.returncode, set(self.held())), (0, FILES), done.stderr)
-        self.assertIn(f"/{NAME}:direct", done.stdout)
+        self.assertIn(f"/{NAME}:mama", done.stdout)
         settings = Project(self.root).settings
         self.assertEqual((settings["language"], settings["commits"]), ("Spanish", ["mama", "build"]))
         self.assertEqual(settings["roles"]["research"]["model"], "haiku")
@@ -296,6 +296,15 @@ class Texts(unittest.TestCase):
                  if path.is_file() and ".git" not in path.parts and NAME.encode() in path.read_bytes()}
         self.assertEqual(named, {".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", "README.md"})
 
+    def test_a_skill_has_the_name_of_its_folder_and_every_one_that_is_named_exists(self):
+        skills = {path.parent.name: re.search(r"^name: (.+)$", path.read_text("utf-8"), re.M)[1] for path in PLUGIN.glob("skills/*/SKILL.md")}
+        self.assertEqual([*skills], [*skills.values()])
+        called = re.compile(r"\bskills? `([a-z]+)`|(?:/%s|/<this plugin>|/\{project\.name\}):([a-z]+)" % NAME)
+        named = {(path.name, a or b) for path in [*self.texts, PLUGIN / "README.md", *PLUGIN.glob("hooks/*.*"), *PLUGIN.glob("skills/*/scripts/*.py"), *PLUGIN.glob("evals/*/case.yaml")]
+                 for a, b in called.findall(path.read_text("utf-8"))}
+        self.assertGreater(len(named), 15)
+        self.assertEqual({(file, name) for file, name in named if name not in skills}, set())
+
     def test_what_a_text_points_to_exists(self):
         for path in self.texts:
             text = path.read_text("utf-8")
@@ -305,13 +314,13 @@ class Texts(unittest.TestCase):
                 self.assertTrue((path.parent / file).exists(), f"{path}: {file}")
 
     def test_a_role_is_added_by_the_script_and_only_with_the_users_yes(self):
-        skill = (PLUGIN / "skills/prepare/SKILL.md").read_text("utf-8").split("## Add or change a role")[1]
+        skill = (PLUGIN / "skills/nest/SKILL.md").read_text("utf-8").split("## Add or change a role")[1]
         for part in ("scripts/prepare.py", "--role", "yes", "your own"):
             self.assertIn(part, skill)
         self.assertNotIn("Add it under `roles`", skill, "the hooks refuse it to the session that directs")
 
     def test_no_change_of_roles_is_spared_the_prompt(self):
-        skill = (PLUGIN / "skills/prepare/SKILL.md").read_text("utf-8")
+        skill = (PLUGIN / "skills/nest/SKILL.md").read_text("utf-8")
         rules = [line for line in skill.split("hooks:")[0].splitlines() if "prepare.py" in line]
         self.assertTrue(rules)
         for rule in rules:
