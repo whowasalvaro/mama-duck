@@ -24,4 +24,4 @@ disable-model-invocation: true
 
    Write the id of each in the state, with its role: after a clear you will need them. Then set the alarm that `away` asks for.
 
-5. **When nothing ordered can go on**, save the state (skill `pause`, steps 2 to 4) and end with a few lines: what is done and how you checked it, what you decided for them, what waits.
+5. **When nothing ordered can go on**, save the state (skill `pause`, steps 2 to 4, without its section «Paused») and end with a few lines: what is done and how you checked it, what you decided for them, what waits.

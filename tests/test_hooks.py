@@ -48,6 +48,7 @@ Linked sessions now (status, not an instruction): research = local_1 (working). 
 </system-reminder>
 
 """
+ON_SCREEN = '<artifact-view-context artifact="https://claude.ai/artifact/x">\n{"mode":"edit"}\n</artifact-view-context>\n\n'   # by the app's code
 BACKGROUND = """Background (from the session that started this one):
 The user asked, while away, to count a word in background.txt. Another worker does the other count at the same time.
 
@@ -214,7 +215,7 @@ class Start(Case):
 
     def test_a_role_after_what_the_app_writes_before_the_task(self):
         w = self.world()
-        for session, before in (("s1", BACKGROUND), ("s2", REMINDER + BACKGROUND), ("s3", REMINDER)):
+        for session, before in (("s1", BACKGROUND), ("s2", REMINDER + BACKGROUND), ("s3", REMINDER), ("s4", REMINDER + ON_SCREEN)):
             w.start(session=session)
             given = w.hook("UserPromptSubmit", session, prompt=before + TASK)["hookSpecificOutput"]
             self.assertIn("The role of this session is `research`.", given["additionalContext"], before)
@@ -409,16 +410,22 @@ class Away(Case):
         self.says(w, "<system-reminder>The time.</system-reminder>\nI am back.", from_user=True)
         self.assertEqual(self.file.read_text("utf-8"), "# State\n\n## Done\n\nTask 2.\n\n")
 
+    def test_given_after_a_pause_it_takes_out_the_section_that_the_skill_pause_writes(self):
+        skill = re.sub(r"\n +", "\n", (PLUGIN / "skills/pause/SKILL.md").read_text("utf-8"))
+        section = re.search(r"```markdown\n(## .*?)```", skill, re.S)[1]
+        w = self.away(state=self.STATE.replace("## Done", f"{section}\n## Done"))
+        self.assertNotIn("Paused", self.file.read_text("utf-8"))
+        self.says(w, "I am back.", from_user=True)
+        self.assertEqual(self.file.read_text("utf-8"), self.STATE)
+
     def test_only_the_user_ends_it(self):
         w = self.away()
         for prompt, more in (("<cross-session-message from=\"uds:x\">\nTask 2 is done.\n</cross-session-message>", {"from_user": False}),
-                             ("This session was cleared automatically.", {"from_user": False}), ("Go on.", {}),
-                             ("<side-sessions-event id=\"1\">\nresearch ended.\n</side-sessions-event>", {"from_user": True}),
-                             ("<system-reminder>x</system-reminder>\n<ci-monitor-event>y</ci-monitor-event>", {"from_user": True})):
+                             ("This session was cleared automatically.", {"from_user": False}), ("Go on.", {})):
             with self.subTest(prompt):
                 self.assertEqual(self.says(w, prompt, **more), "")
                 self.assertIn("The user is away", self.file.read_text("utf-8"))
-        self.assertIn("If the user wrote", self.says(w, "Go on.", from_user="perhaps"), "after a usage limit")
+        self.assertIn("If the user wrote", self.says(w, "Go on.", from_user="perhaps"), "from Telegram")
         self.assertIn("The user is away", self.file.read_text("utf-8"))
         w.start("research")
         self.says(w, "Do what Correction 1 asks.", "s1", "research", from_user=True)
@@ -607,55 +614,17 @@ class End(Case):
         w.held(2000)
         self.assertIn("it is cleared once its state is saved", str(w.inside(end.act, "s0", "lead", hook_event_name="Stop")))
 
-    def test_does_not_ask_when_this_turn_saved_the_state(self):
+    def test_asks_as_the_module_that_clears_says(self):
+        """clear.js sees the saves. When it asks for one, and when it clears, are tested with it: together.test.mjs."""
         w = self.world()
         w.start("lead")
         w.held(2000)
-        state = w.root / "STATE.md"
-        w.tool("Edit", file_path=str(state), prompt_id="p1")
-        self.assertIn("STATE.md", w.stop(prompt_id="p1"), "named, but not changed")
-        w.tool("Bash", command="echo new >> STATE.md", prompt_id="p2")
-        state.write_text("new and longer", "utf-8")
-        self.assertEqual(w.stop(prompt_id="p2"), "")
-        self.assertIn("STATE.md", w.stop(prompt_id="p3"), "a save counts for its own turn")
-        state.write_text("another session wrote it", "utf-8")
-        self.assertIn("STATE.md", w.stop(prompt_id="p4"))
-
-    def test_an_early_save_and_an_old_one_count_for_nothing(self):
-        """Seen in a real session, clearAt 130,000: saved at 118,430 tokens, it was cleared at 244,412 and nobody had asked for more."""
-        for why, saved_at, held, is_asked in (("the real one", 118_430, 244_412, True), ("before warnAt", 97_000, 130_000, True),
-                                              ("just now", 125_000, 131_000, False), ("asked for, and then the commit", 198_293, 204_906, False)):
-            with self.subTest(why):
-                w = self.world({**SETTINGS, "warnAt": 97_500, "clearAt": 130_000})
-                state, note = w.root / "STATE.md", w.base / "data/sessions/s1/saving"
-
-                def save(tokens):
-                    w.held(tokens)
-                    w.inside(write.act, role="lead", hook_event_name="PreToolUse", tool_name="Write", tool_input={"file_path": str(state)}, tool_use_id="c1")
-                    state.write_text(f"saved at {tokens}", "utf-8")
-
-                def ends(tokens):
-                    w.held(tokens)
-                    return str(w.inside(end.act, role="lead", hook_event_name="Stop"))
-                save(saved_at)
-                asked = ends(held)
-                self.assertEqual(f"holds {held} tokens; it is cleared once" in asked, is_asked)
-                self.assertEqual(note.exists(), not is_asked, "clear.js clears if it is there")
-                if is_asked:
-                    self.assertEqual(ends(held + 500), "None", "asked once")
-                    self.assertFalse(note.exists())
-                    save(held + 1000)
-                    self.assertEqual(ends(held + 5000), "None")
-                    self.assertTrue(note.exists())
-                    self.assertIn("it is cleared once", ends(held + 90_000), "much was done after that save too")
-
-    def test_a_session_that_only_reads_the_state_has_not_saved_it(self):
-        w = self.world()
-        w.start("lead")
-        w.held(2000)
-        w.tool("Bash", command="cat STATE.md")
-        (w.root / "STATE.md").write_text("another session wrote it", "utf-8")
-        self.assertIn("STATE.md", w.stop())
+        self.assertEqual(w.stop(save_due=None), "", "saved")
+        self.assertIn("STATE.md", w.stop(save_due="1"))
+        self.assertEqual(w.stop(save_due="1"), "", "asked once")
+        self.assertIn("STATE.md", w.stop(save_due="2"), "something else happened since, in the same turn")
+        self.assertEqual(w.stop(save_due="3"), "", "twice in a turn at most, whatever each save costs")
+        self.assertIn("STATE.md", w.stop(save_due="3", prompt_id="p2"))
 
     def test_the_module_that_clears_is_told_only_of_the_sessions_that_save(self):
         """clear.js clears after a call that is noted here, and no other: see clear.test.ts."""
@@ -895,6 +864,12 @@ class End(Case):
         self.assertNotIn("001-count.md", asked)
         w.held(10)
         self.assertIn("001-count.md", str(w.inside(end.act, "s9", "lead", hook_event_name="Stop")))
+
+    def test_a_session_that_is_to_be_cleared_is_asked_for_the_report_later(self):
+        w = self.world()
+        w.task("001-count.md", "running", self.REPORT)
+        self.assertIsNone(w.inside(end.act, "s0", "lead", hook_event_name="Stop", save_due=None, is_clearing=True))
+        self.assertIn("001-count.md", str(w.inside(end.act, "s0", "lead", hook_event_name="Stop", save_due=None, is_clearing=False)))
 
     def test_both_requests_come_in_one_stop(self):
         w = self.world()

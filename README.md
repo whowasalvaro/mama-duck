@@ -15,7 +15,7 @@ For a question or a small edit, ask Claude as usual.
 
 - **Roles.** A session with a role starts with its instructions and with the state of the work, a file that says what is done, under way and next. The plugin looks over your project and proposes the roles that suit it, such as code or guides; you decide. `mama` always directs; the others write home when they are done. To take the role off a session, write `Role: none` in it.
 - **Limits.** A role writes, removes and moves files only where you let it, and only the roles that you name change the git repository. In a commit each file is named: no `git add .`, since the sessions share one folder. Folders outside the project can be closed too. A session without a role has no limits.
-- **Clearing.** When a session whose role may write the state, as `mama` does, or has one of its own grows long, it is asked to save it. Once saved, it is cleared and goes on by itself from that file. If it did much after the save, it is asked for another first. For ten seconds a button, or any message, stops the clearing. A session without a role is cleared only if your project has no roles. A worker without a state of its own is cleared when its task is closed.
+- **Clearing.** When a session whose role may write the state, as `mama` does, or has one of its own grows long, it is asked to save it. Once saved, it is cleared and goes on by itself from that file or, if the file says that you have paused the work, waits until you write. It is asked for another save first if it did much after the last one, if something else has changed the file since, if you wrote, answered a question of its or stopped it, or if Claude Code summarized the conversation. For ten seconds a message of yours stops the clearing, and so does a button, until you write again; the message of a worker only puts it off. A session without a role is cleared only if your project has no roles. A worker without a state of its own is cleared when its task is closed.
 
 In a project without its settings file, the plugin does nothing.
 
@@ -44,7 +44,7 @@ claude plugin marketplace update mama-duck
 claude plugin update mama-duck@mama-duck --scope local
 ```
 
-A session that was open goes on with the version it had, also after a clear, until you type `/reload-plugins` in it or open it again. From the phone that command does nothing in a session of the app, says Anthropic.
+A session that was open goes on with the version it had, or without the plugin if it had none, also after `/clear`, until you type `/reload-plugins` in it. A worker that `mama` clears at the close of its task starts anew, with the new version. From the phone that command does nothing in a session of the app, says Anthropic; and once, at the computer, it left the old version in place: then quit the app and open it again (not tried).
 
 To remove it (your settings file and `work/` stay):
 
@@ -61,7 +61,7 @@ Open a new session in your project's folder and type:
 
 1. `/mama-duck:prepare`. It proposes the roles, or first asks what the project is for. Accept, drop, add or rename them in one answer. `mama` will commit each finished task without asking you again, unless you say no. Then, once you approve its script, it adds the settings file and a folder, `work/`, for state, decisions, rules, roles and tasks. Your files stay as they are.
 2. `/mama-duck:direct <what you want done>`. This session now directs: it tells you its plan and starts without waiting.
-3. `/mama-duck:pause` when you want to stop. It saves the state, and clears the session if you ask for that. `/mama-duck:direct` goes on from there.
+3. `/mama-duck:pause` when you want to stop. It saves the state, writes there that the work is paused, and clears the session if you ask for that. A session cleared while the work is paused waits; once you give work, the section «Paused» goes out of the state. `/mama-duck:direct` goes on from there.
 4. `/mama-duck:ooo [exceptions]` when you leave. It finishes what is ordered without asking, and notes what it decided and what waits for you. It ends when you write.
 
 A worker asks you for permissions in its own window. To add or change a role later, ask `mama`, the only one that may: once you agree and approve the command, a script writes it.
@@ -87,7 +87,7 @@ A hook of your own can read the role of a session in `~/.claude/plugins/data/mam
 ## What it runs, and what it costs
 
 - Python scripts from this repository run when a session starts, at each message, before each write or shell command, and at the end of a turn. They read your settings, the files in `work/`, the session's transcript, to count its tokens and to see which reports it has opened, and the names of what a command would remove; ask git which closed tasks are not committed, keep small notes in the plugin's data folder, and write the order of `ooo` in the state. They send nothing over the network, and open nothing that a command names on another computer (`\\host\...`).
-- Claude gets one tool, `clear`, with which `pause` clears its own session. It asks for no permission: for ten seconds the button, or any message, stops it.
+- Claude gets one tool, `clear`, with which `pause` clears its own session. It asks for no permission: for ten seconds the button, or a message of yours, stops it.
 - `ooo` sets an alarm in its session for after the next reset of the 5-hour limit, and sets it again while work is left.
 - `prepare` reads the names of all your files and opens about ten. From then until that conversation is cleared, a hook refuses to open the files that may hold keys, by their names: `.env`, `credentials.json`, `*.pem` and the like.
 - Every worker is one more Claude session on your account. Its use was not measured.
@@ -113,8 +113,9 @@ It helped in three rows, made little or no difference in four and did worse in t
 
 ## Limits
 
-- **Seen in the desktop app's window**, with Claude Haiku, versions 0.7.2 to 0.7.5. A session cleared itself and went on, also with its work half done, and a button stopped it. A worker had its role from its first message. A write outside the role and a worker's commit were refused. `ooo` went through three tasks, and its order ended when the user wrote. Of three closed tasks, one stayed uncommitted.
-- **Nothing from 0.9.0 on has been seen in that window.** 0.10.0 was only tested; 0.11.0 also ran through `claude -p` with Opus, and 0.11.1 with Sonnet. So nobody has yet seen there: `pause` clearing with its tool, a worker cleared at the close of its task, `effort`, a push, the request to read a report, nor the alarm of `ooo`. 0.9.0 also had a run with Haiku through `claude -p`: a project prepared, a task done by a worker and closed, a role added by the directing session, another taken off. The directing session cleared itself and went on; one without a role, as long, did not.
+- **Seen in the desktop app's window.** With Claude Haiku, 0.7.2 to 0.7.5: a session cleared itself and went on, also with its work half done, and a button stopped it; a worker had its role from its first message; a write outside the role and a worker's commit were refused; `ooo` went through three tasks, and its order ended when the user wrote; of three closed tasks, one stayed uncommitted. With Claude Sonnet, 0.11.0, in a large project: two workers were started in one turn, checked, committed by `mama` and cleared by the app at the close, and one took a correction after that; `ooo` set its alarm, and its order held over two clears; `pause` cleared the session with its tool. Two faults seen there are mended: the state came cut with the order of `ooo` (0.11.1), and the late note of a worker had a state just saved asked for again (0.11.2).
+- **Not seen there yet:** 0.11.1 and 0.11.2, which ran through `claude -p` with Sonnet, in a copy of that project (which saves count before a clear, in a small one, and part of it only in tests, with an engine that is not the real one); a worker with a model and `effort` of its own; a push; the request to read a report; the alarm of `ooo` going off. Through `claude -p`, 0.9.0 also had a run with Haiku: a project prepared, a role added by the directing session, another taken off; a long session without a role was not cleared. Once, in 0.11.2, `pause` saved the state, said that it was clearing the session and did not; its text was mended, and it cleared the four times after. If it does not, type `/clear`.
+- **The app gives a worker no model or effort above those of the session that starts it** (its own words, 2.1.358). Run `mama` with the highest that your roles name.
 - **The terminal is not supported yet.** Tried there only through `claude -p`, never by hand. Closing the directing session there ends its workers.
 - **While you are away** the app opens a session only in a turn that began with your message (seen in 2.1.358 with Remote Control on). So `ooo` opens one worker for each role in that turn, and gives the later tasks to workers already open; with none of the role, the task waits and the state says so. Tried with one role.
 - The hook for files with keys avoids slips and is no protection. It does not see a search over a whole folder (`grep -r`), `git show`, nor what a program opens, and may refuse a harmless file, such as `tokens.json`. After `prepare`, what holds is Claude Code's own rules, such as `Read(.env)` under `permissions.deny`.
@@ -122,13 +123,17 @@ It helped in three rows, made little or no difference in four and did worse in t
 - The app does not clear a worker that is connected to Remote Control, pinned or open on screen, by its own text. `mama` then leaves it as it is.
 - The write check stops mistakes, not intent. It does not see what a script or an unknown program does, what comes out of an archive, nor files outside the project that `outside` does not close; a commit can still take in half-done changes of a file that it names; and a role that may commit can move the whole repository to another commit. If it cannot tell what a command removes, as with `rm "$file"` or, in PowerShell, `$PWD`, it refuses it, though it may be harmless, and says how to write it.
 - Sessions in different permission modes hold each other's messages until you approve them. Only you change a session's mode, in that session.
+- Whether the work is paused is what the state says, and Claude writes it there. If the section «Paused» is missing after you stopped, a long session goes on with the next step once cleared; if it is still there after you gave work, it waits. In nineteen runs of `claude -p` with Sonnet it was right each time (before the last wording of `pause`, once not); it was not seen in the app's window.
 - A session with something always running in the background, such as a server, is neither asked to save nor cleared until that stops.
+- Before a clear, it sees what you say in a message, in Claude's questions, in a plan, in the form of an MCP server (not tried) and when you refuse a permission with words. It does not see what you answer in a card of the app, such as «New session» or «Do it here», nor words added to a permission that you give: tell Claude, if they matter after the clear.
+- The desktop app sends some messages in your name. They are known by their tags or, when it goes on by itself, by their words, in its version 20.3155.2, and so is what it puts before your own. A tag that is not known counts as perhaps yours: the state is saved once more, and Claude judges whether the order of `ooo` ends.
+- If the hook of a message does not run, as when the computer is too busy, the order of `ooo` stays in the state until your next message.
 - With two sessions as `mama` at once, the workers write to the last one that started.
 - A worker in a git worktree of its own cannot find the directing session.
-- `ooo` needs the computer awake and the session open, and a permission prompt still waits for you. Its alarm goes when the app closes, and does not see the weekly limit. Without it, the app goes on after a limit only if «Auto-continue when limits reset» is ticked (neither was tried).
+- `ooo` needs the computer awake and the session open, and a permission prompt still waits for you. Its alarm goes when the app closes, and does not see the weekly limit. Without it, the app goes on after a limit only if «Auto-continue when limits reset» is ticked (neither was seen going on after a limit).
 
 ## Tests and licence
 
-Tests: `claude plugin test` and each `tests/test_*.py`. The cases above are in `evals/`, for `claude plugin eval`.
+Tests: `claude plugin test`, each `tests/test_*.py` and, with Node 22.7 or later, `node tests/together.test.mjs`. The cases above are in `evals/`, for `claude plugin eval`.
 
 MIT licence. `NOTICE` names the four projects whose ideas it uses.

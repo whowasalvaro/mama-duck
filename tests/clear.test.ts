@@ -21,7 +21,7 @@ function world(on: any, { settings = LIMIT as unknown, tokens = 5000, saves = 'S
     tools: [] as string[], // the tools that it gives to Claude
     looked: [] as string[], // the files whose date it asked for
     others: false, // another session writes the state while this one makes its call
-    isOld: false, // the hook of Stop finds that much was done after the save, and takes its note away, as end.py does
+    due: undefined as unknown, // what the hook of Stop was told: null, or that a save is to be asked for
   }
   on('plugin.register', (_: any, e: any, next: any) => {
     w.name = e.name
@@ -62,9 +62,12 @@ function world(on: any, { settings = LIMIT as unknown, tokens = 5000, saves = 'S
   on('session.start', () => ({ cwd: '/project' }))
   on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
   on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
-  on('classic.Stop', () => {
-    if (w.isOld) w.saving = ''
+  on('classic.Stop', (_: any, e: any) => {
+    w.due = e.save_due
     return {}
+  })
+  on('turn.step', async function* (_: any, e: any) {
+    return { turnId: e.turnId, index: e.index, answer: 'done', toolUses: [], stopReason: 'end_turn', usage: null } as any
   })
   on('classic.SessionStart', () => ({ additionalContext: [`${w.name}: ${w.startSays}`] }))
   on('tool.call', (_: any, e: any) => {
@@ -77,13 +80,14 @@ function world(on: any, { settings = LIMIT as unknown, tokens = 5000, saves = 'S
   return w
 }
 
-type Turn = { call?: object | null; running?: unknown[]; reason?: string; agentId?: string; id?: string; ask?: () => string }
+type Turn = { call?: object | null; running?: unknown[]; reason?: string; agentId?: string; id?: string; ask?: () => string; then?: () => unknown }
 
 const write = (path: string) => ({ tool: 'Write', file_path: path, content: 'x' })
 
-async function playTurn($: any, { call = write('/project/STATE.md'), running = [], reason = 'answer', agentId, id = 't1', ask }: Turn = {}) {
+async function playTurn($: any, { call = write('/project/STATE.md'), running = [], reason = 'answer', agentId, id = 't1', ask, then }: Turn = {}) {
   await $.turn.start({ text: 'go', turnId: id })
   if (call) await $.tool.call({ ...call, ...(agentId && { agentId }) })
+  await then?.()
   const answer = ask && (await $.tool.call({ tool: ask(), ...(agentId && { agentId }) }))
   await $.classic.Stop({ stop_hook_active: false, background_tasks: running })
   await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: reason === 'aborted', turnId: id, reason })
@@ -163,16 +167,6 @@ test('does not clear a session that only reads the state while another one write
   expect(w.calls).toEqual([])
 })
 
-test('nor one that saved it in an earlier turn', async ($, on) => {
-  const w = world(on, { tokens: 500 })
-  await playTurn($)
-  w.tokens = 5000
-  w.others = true
-  await playTurn($, { call: { tool: 'Read', file_path: '/project/STATE.md' }, id: 't2' })
-  await w.clock.advance(60_000)
-  expect(w.calls).toEqual([])
-})
-
 test('says that the settings file is not valid', async ($, on) => {
   const w = world(on, { settings: '{ state' })
   await playTurn($)
@@ -213,23 +207,69 @@ test('a role with a state file of its own is cleared and goes on from that file'
   expect(w.prompts[0]).toContain('Read states/research.md now')
 })
 
-test('a save counts for its own turn only', async ($, on) => {
-  const w = world(on, { tokens: 500 })
+test('a late note of a worker puts the clear off to the end of the turn that it begins', async ($, on) => {
+  const w = world(on)
   await playTurn($)
-  w.tokens = 5000
+  await w.clock.advance(3000)
+  await $.prompt.submit({ text: 'Task 2 reported: done', wait: false, origin: { kind: 'peer' } } as any)
   await playTurn($, { call: null, id: 't2' })
+  await w.clock.advance(4999)
+  expect(w.calls).toEqual([])
+  await w.clock.advance(1)
+  expect(w.calls).toEqual(['clear'])
+  expect(w.prompts[1]).toContain('Read STATE.md now')
+})
+
+test('a save counts no more once the user writes', async ($, on) => {
+  const w = world(on)
+  await playTurn($)
+  expect(w.due).toBe(null)
+  await $.prompt.submit({ text: 'wait', wait: false, origin: { kind: 'composer' } } as any)
+  await playTurn($, { call: null, id: 't2' })
+  expect(typeof w.due).toBe('string')
+  await w.clock.advance(60_000)
+  expect(w.calls).toEqual([])
+})
+
+test('what the user writes over a turn is in no save until the next request to the model', async ($, on) => {
+  const w = world(on)
+  const over = () => $.prompt.submit({ text: 'It is 8.', wait: false, turnId: 't1', origin: { kind: 'composer' } } as any)
+  const step = async (index: number) => {
+    for await (const _ of $.turn.step({ turnId: 't1', index, model: 'opus', messageCount: 1 } as any));
+  }
+  await playTurn($, { call: null, then: async () => {
+    await step(0)
+    await over()
+    await $.tool.call(write('/project/STATE.md') as any)
+  } })
+  expect(typeof w.due).toBe('string')
+  await w.clock.advance(60_000)
+  expect(w.calls).toEqual([])
+  await playTurn($, { call: null, then: async () => {
+    await over()
+    await step(1)
+    await $.tool.call(write('/project/STATE.md') as any)
+  } })
+  expect(w.due).toBe(null)
+  await w.clock.advance(5000)
+  expect(w.calls).toEqual(['clear'])
+})
+
+test('the tool wants a save of its own turn, not of an earlier one', async ($, on) => {
+  const w = world(on, { tokens: 300 })
+  await playTurn($)
+  const answer = await playTurn($, { call: null, id: 't2', ask: clearTool(w) })
+  expect(answer.deny).toContain('Not cleared')
   await w.clock.advance(60_000)
   expect(w.calls).toEqual([])
 })
 
 test('does not clear after a save that is old by the end of the turn, and does after the next one', async ($, on) => {
   const w = world(on)
-  w.isOld = true
-  await playTurn($)
+  await playTurn($, { then: () => (w.tokens += 101) }) // a tenth of clearAt is 100
   await w.clock.advance(60_000)
   expect(w.calls).toEqual([])
-  w.isOld = false
-  await playTurn($, { id: 't2' })
+  await playTurn($, { id: 't2', then: () => (w.tokens += 100) })
   await w.clock.advance(5000)
   expect(w.calls).toEqual(['clear'])
 })
@@ -288,6 +328,19 @@ test('clears again when the context has grown back', async ($, on) => {
   expect(w.calls).toEqual(['clear', 'clear'])
 })
 
+test('does not clear twice on one save, though it is not told that a session starts', async ($, on) => {
+  const w = world(on)
+  await playTurn($)
+  await w.clock.advance(5000)
+  w.tokens = 300
+  await playTurn($, { call: null, id: 't2' })
+  w.tokens = 5100
+  await playTurn($, { call: null, id: 't3' })
+  expect(typeof w.due).toBe('string')
+  await w.clock.advance(60_000)
+  expect(w.calls).toEqual(['clear'])
+})
+
 test('a role with a clearAt of its own is cleared at it, and the others at that of all', async ($, on) => {
   const { lead, research } = ROLES.roles
   const w = world(on, { settings: { ...ROLES, roles: { lead, research, long: { writes: ['**'], clearAt: 8000 } } } })
@@ -319,7 +372,7 @@ test('says that the clearAt of a role is not valid', async ($, on) => {
 // The tool with which the skill `pause` clears a session of any length.
 const clearTool = (w: { name: string }) => () => `mcp__${w.name}__clear`   // the name is known once the plugin is loaded
 
-test('clears a short session that the user asked to clear, and then waits', async ($, on) => {
+test('clears a short session that the user asked to clear, once', async ($, on) => {
   const w = world(on, { tokens: 300 })
   const answer = await playTurn($, { ask: clearTool(w) })
   expect(answer.result).toContain('5 seconds')
@@ -327,7 +380,7 @@ test('clears a short session that the user asked to clear, and then waits', asyn
   expect(w.calls).toEqual([])
   await w.clock.advance(1)
   expect(w.calls).toEqual(['clear'])
-  expect(w.prompts).toEqual([])
+  expect(w.prompts).toHaveLength(1)
   await playTurn($, { id: 't2' })
   await w.clock.advance(60_000)
   expect(w.calls).toEqual(['clear'])

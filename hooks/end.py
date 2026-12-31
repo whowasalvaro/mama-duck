@@ -10,40 +10,38 @@ from datetime import datetime
 from pathlib import Path
 
 import shell
+from away import PAUSED
 from common import Notes, lasting, run, tokens_held
 
 REPORT = re.compile(r"^##+ Report\b.*\n\s*\S", re.M)   # as templates/rules.md asks for it, and not empty
 QUIET = 600   # seconds after its last change in which a report may still be at work, if its worker has sent no message
 
 
-def tokens_when_saved(event, project, notes, state):
-    """The tokens that the session held when it last saved its state in this turn, or None if it has not."""
-    prompt, tokens, stamp = (notes.read("save") or "none 0 -").split(" ")
-    return int(tokens) if prompt == event.get("prompt_id", "") and stamp != project.stamp(state) else None
-
-
 def save_request(event, project, notes, role):
-    """Asked from `warnAt` on. A save counts if it was made from there on too, and little was done after it: the session goes on
-    from that file alone, and what it holds beyond a quarter of `clearAt` is too much to lose."""
+    """Asked from `warnAt` on. `save_due` comes from clear.js, which saw the saves and says whether the last one counts: null, or a
+    text that is another when the save is to be asked for again in the same turn. Without it, once in each turn. Never more than
+    twice: where each save costs much, it would be asked for without end."""
     state, (warn_at, clear_at) = project.state_of(role), project.limits(role)
     tokens = tokens_held(event["transcript_path"]) if state else 0
-    if tokens < warn_at or not state:
+    due = event.get("save_due", "")
+    if tokens < warn_at or not state or due is None:
         return None
-    prompt, saved_at = event.get("prompt_id", ""), tokens_when_saved(event, project, notes, state)
-    if saved_at is not None and saved_at >= warn_at and tokens - saved_at <= clear_at // 4:
-        return None
-    notes.drop("saving")   # so that clear.js does not clear after a save that is old by now
+    turn, *asked = (notes.read("asked") or "").split("\n")
+    if turn != event.get("prompt_id", ""):
+        turn, asked = event.get("prompt_id", ""), []
     if tokens < clear_at:
         if not notes.first("warned"):
             return None
-        when = f"at {clear_at} it is cleared"
-    elif notes.first("asked", f"{prompt} {saved_at}"):   # again only if it saved since, and that save is old too
-        when = "it is cleared once its state is saved"
+        due, when = "warned", f"at {clear_at} it is cleared"
     else:
+        when = "it is cleared once its state is saved"
+    if due in asked or len(asked) >= 2:
         return None
+    notes.write("asked", "\n".join([turn, *asked, due]))
     return (f"This session holds {tokens} tokens; {when}, and it goes on from {state} alone. Save the state there now, for a "
             "reader who has not seen this conversation: what is done, what is under way, the next step, what was decided and "
-            "what did not work. Save it even if little changed.")
+            f"what did not work. The section «{PAUSED}» is there only if the user has stopped the work and given none since, as the skill "
+            "`pause` says. Save it even if little changed.")
 
 
 def headers(folder):
@@ -74,10 +72,10 @@ def last_named(transcript, names):
     return found
 
 
-def report_request(event, project, notes, role, is_saving):
+def report_request(event, project, notes, role, is_later):
     """Asked of the session that directs, once for each report of a task under way that it has not looked at since it was written.
-    What it has seen, or was asked for, is kept for the project, over a clear. A session that is to save its state first is asked
-    in a later turn."""
+    What it has seen, or was asked for, is kept for the project, over a clear. `is_later`: the session is to save its state, or
+    to be cleared, so it is asked as another turn ends. What it finds would not be in the state, and costs less after a clear."""
     tasks = project.settings.get("folders", {}).get("tasks")
     if role is None or role != project.lead or not tasks:
         return None
@@ -95,8 +93,8 @@ def report_request(event, project, notes, role, is_saving):
     if unread:
         seen = last_named(event["transcript_path"], [name for name, _ in unread.values()])
         unread = {line: name for line, (name, at) in unread.items() if seen.get(name, 0) < at}
-    shared.first("reports known", "\n".join(sorted(set(written) - set(unread if is_saving else ()))))
-    if is_saving or not unread:
+    shared.first("reports known", "\n".join(sorted(set(written) - set(unread if is_later else ()))))
+    if is_later or not unread:
         return None
     return (f"Under way in {tasks}, with a report that this session has not read since it was written: {', '.join(sorted(unread.values()))}. "
             "Check it now, as step 4 of the skill `direct` says. If it has to wait, write in the state what for.")
@@ -178,7 +176,8 @@ def act(event, project, notes):
         return None   # it has not ended: what is running will wake it
     # The message first: a state saved before it would say that it is still to be sent, and after a clear it would be sent again.
     message, save = message_request(project, notes, role), save_request(event, project, notes, role)
-    asked = [request for request in (message, save, report_request(event, project, notes, role, bool(save)),
+    is_later = bool(save) or event.get("is_clearing", False)   # clear.js says it: the turn ends, and the session is cleared
+    asked = [request for request in (message, save, report_request(event, project, notes, role, is_later),
                                      commit_request(event, project, notes, role)) if request]
     if not asked:
         return None

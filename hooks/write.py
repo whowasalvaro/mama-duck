@@ -10,7 +10,7 @@ import re
 import time
 
 import shell
-from common import NONE, far, folded, linked, matched, may_hold, run, tokens_held, unprefixed
+from common import NONE, far, folded, linked, matched, may_hold, run, unprefixed
 
 
 LOOKED = 200   # files looked at between one look at the clock and the next
@@ -95,12 +95,10 @@ def beyond(project, role, walk):
 
 
 def saves(event, project, notes, role, paths):
-    """Notes the call if it writes the state that this session saves: clear.js clears after such a call, and end.py asks no more
-    while the save is recent. For it goes the file as it was, to tell later whether it changed, and the tokens held."""
+    """Notes the call if it writes the state that this session saves: clear.js, which sees how the call ends, counts it as a save."""
     state = project.state_of(role)
     if state and not event.get("agent_id") and project.inside(os.path.join(project.root, state)) in map(project.inside, paths):
         notes.write("saving", f"{event.get('tool_use_id', '')} {state}")
-        notes.write("save", f"{event.get('prompt_id', '')} {tokens_held(event['transcript_path'])} {project.stamp(state)}")
 
 
 def act(event, project, notes):

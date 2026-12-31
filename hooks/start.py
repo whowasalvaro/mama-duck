@@ -13,12 +13,13 @@ import json
 import os
 import re
 
-from away import REMINDERS, change_order, without_order
+from away import change_order, without_order
 from common import NONE, PLUGIN, lasting, run
 
 ROOM = 9_500   # Claude Code cuts what a hook adds at 10,000 characters
 FROM_SESSION = "<cross-session-message"
 ROLE_LINE = re.compile(rf"\s*(?:{FROM_SESSION}[^>]*>\s*)?Role:\s*([\w.-]*\w)", re.I)
+BEFORE = re.compile(r"(\s*<(system-reminder|artifact-(?:view|start)-context)\b.*?</\2>)*\s*", re.S)   # put by the app: reminders, and what is on screen
 # What the desktop app puts before the first message of a session that another one started, up to the line TASK.
 BACKGROUND, TASK = "Background (from the session that started this one):\n", "\nTask:\n"
 NO_TASK = re.compile(r"^No task yet\b", re.I | re.M)   # as the skill `ooo` has it written to a worker that is to wait
@@ -26,7 +27,7 @@ NO_TASK = re.compile(r"^No task yet\b", re.I | re.M)   # as the skill `ooo` has 
 
 def written(prompt):
     """A message without what the app puts before it."""
-    message = prompt[re.match(REMINDERS, prompt, re.S).end():]
+    message = prompt[BEFORE.match(prompt).end():]
     return message.partition(TASK)[2] if message.startswith(BACKGROUND) else message
 
 

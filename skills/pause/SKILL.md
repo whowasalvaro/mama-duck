@@ -18,11 +18,22 @@ A session that is cleared or closed keeps only what is in the files. This skill 
 
    What the user decided goes in the decisions log as well.
 
+   **Say that it is paused**, also if the user asks to clear the session: put this section before the first one, with its heading as it is here, whatever the language:
+
+   ```markdown
+   ## Paused
+
+   Since <date and time>, until the user gives work. Waits for them: <what they have to answer or do, or nothing>. Whoever saves this file once they have given work writes that work under what comes next and takes this section out.
+   ```
+
+   Without it a session that is cleared, now or later, goes on by itself with the next step. So leave it out, and take out one that is there, only if they say that the work is to go on after the save («save everything, then go on with the rest»). If it was not the user who asked for this save, but `ooo` or the message of a hook, add none.
+
 3. **Test it.** Read the file again as that reader would. Every name in it must be found in the project or explained there. Mend what is missing.
 
 4. **Commit**, if this session may and the project is a git repository: the files of the state and of the tasks, named one by one. Leave what is half made uncommitted, and say so in the state.
 
 5. **Stop or clear**, as the user asked:
-   - **Stop:** say in two lines where the work stands and what comes next, and end the turn. A new session with the same role goes on from there.
-   - **Clear:** say that the state is saved and, as the last thing you do, call the tool `clear` of this plugin (if it is not loaded, look for it with `ToolSearch`). Some seconds after the turn ends the session is cleared, gets its role and the state again, and goes on at the next message. If the tool refuses, do what it says; if there is no such tool, ask the user to type `/clear`.
+   - **Stop:** say in two lines where the work stands and what comes next, and end the turn. If this session is long it is then cleared by itself. A new session with the same role goes on from there.
+   - **Clear:** call the tool `clear` of this plugin (if it is not loaded, look for it with `ToolSearch`). Nothing is cleared without that call, so write to the user only once it has answered: that the state is saved, and what waits for them. Some seconds after the turn ends the session is cleared, gets its role and the state again, and waits for the user; without the section «Paused» it goes on by itself. If the user writes before that, it is not cleared: save what they said and, only if they still want it, call the tool again. If the tool refuses, do what it says; if there is no such tool, ask the user to type `/clear`.
+   - **Go on,** once it is saved: do so.
    - **Not said:** stop, and mention that it can also be cleared.

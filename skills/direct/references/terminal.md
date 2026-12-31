@@ -22,9 +22,9 @@ If the result has `permission_denials` that kept it from its work, resume it wit
 **To write to it again:**
 
 ```bash
-claude -p "Do what Correction 1 asks in <path of the task file>, and bring your report up to date." --resume <session_id> --output-format json --permission-mode acceptEdits --allowedTools "<rule>" "<rule>"
+claude -p "Do what Correction 1 asks in <path of the task file>, and bring your report up to date." --resume <session_id> --model <model> --effort <effort> --output-format json --permission-mode acceptEdits --allowedTools "<rule>" "<rule>"
 ```
 
-In the background too. The rules last for one run only: give the same again, and those that the correction adds.
+In the background too. The effort and the rules last for one run only: give the same again, and the rules that the correction adds.
 
 **Two notices.** A worker usually sends you a message before its command ends. Start checking at the first; the second brings the `session_id`. If the user runs this session without permission prompts, that message waits for their approval, and the end of the command is what tells you.
