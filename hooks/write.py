@@ -3,14 +3,17 @@ and that one that may commits only the files that it names.
 
 It guards against mistakes, not against intent: what a script file does, or a path that only exists while the command
 runs, is out of its reach. Files outside the project are left to Claude Code's own permissions, but for what `outside` closes.
+
+It also refuses the title that would give a session the state of another: names.py says which.
 """
 import itertools
 import os
 import re
 import time
 
+import names
 import shell
-from common import NONE, far, folded, linked, matched, may_hold, role_of, run, unprefixed
+from common import NONE, far, folded, linked, matched, may_hold, news_of, role_of, run, unprefixed
 
 
 LOOKED = 200   # files looked at between one look at the clock and the next
@@ -37,8 +40,8 @@ def beyond(project, role, walk):
     def look(folder, inside, is_kept):
         """Adds what the role may not write of all that comes to a folder, or goes from it, with what `inside` holds."""
         try:
-            names = (os.path.relpath(path, inside).replace(os.sep, "/") for path in shell.entries(inside, walk.until))
-            paths = (f"{folder}/{name}" if folder else name for name in names)
+            held = (os.path.relpath(path, inside).replace(os.sep, "/") for path in shell.entries(inside, walk.until))
+            paths = (f"{folder}/{name}" if folder else name for name in held)
             found.extend(itertools.islice(filter(is_kept, paths), 3))
         except shell.TooMuch:
             unsure.append(folder)
@@ -105,6 +108,9 @@ def act(event, project, notes):
     call, role = event["tool_input"], role_of(project, notes)
     if role is None and project.roles:
         return None   # no limits, and no state to save
+    if event["tool_name"].endswith(names.TOOL):
+        reason = names.refusal(call, project, notes)
+        return reason and denied(reason)
 
     if "command" in call:
         folder = os.path.join(event.get("cwd") or project.root, call.get("cwd") or "")
@@ -152,7 +158,8 @@ def act(event, project, notes):
                   "Name each file or folder in the command itself, without a variable, a $( ) or a list that comes from another command.")
     else:
         return saves(event, project, notes, role, walk.paths)
-    return denied(f"{reason} If this session should not have a role, the user can take it off with the message `Role: {NONE}`.")
+    news = None if event.get("agent_id") else news_of(project, notes)   # it may be why: its state is another since its last message
+    return denied(f"{f'{news} ' if news else ''}{reason} If this session should not have a role, the user can take it off with the message `Role: {NONE}`.")
 
 
 if __name__ == "__main__":

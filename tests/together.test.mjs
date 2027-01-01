@@ -363,6 +363,25 @@ describe('a long session', { concurrency: 8 }, () => {
     assert.match(w.prompts.pop(), /Read states\/research\.md now/)
   })
 
+  test('that is given another topic at its work saves in the state of that topic, is cleared, and goes on from there', async () => {
+    const w = await World.open('research', 'pumps')
+    const mama = event => w.python(event.tool_name ? 'end' : 'start', { session_id: 'm1', ...event })
+    fs.writeFileSync(w.state, 'Pump 3 is next.\n')
+    await mama({ hook_event_name: 'SessionStart', source: 'startup', session_title: 'mama' })
+    await w.begins()
+    w.hold(131_000)
+    await mama({ hook_event_name: 'PostToolUse', tool_name: 'mcp__ccd_session_mgmt__set_session_title', tool_input: { session_id: 'local_1', title: 'research: valves' }, tool_response: 'Renamed.' })
+    assert.equal(await w.ends(), true)
+    assert.match(w.asked, /goes on from states\/research-valves\.md alone/)
+    assert.equal(fs.existsSync(w.state), false)
+    w.state = path.join(w.root, 'states/research-valves.md')
+    assert.equal(fs.readFileSync(w.state, 'utf-8'), 'Pump 3 is next.\n')
+    await w.saves()
+    assert.equal(await w.ends(), false)
+    await w.isCleared(1)
+    assert.match(w.prompts.pop(), /Read states\/research-valves\.md now/)
+  })
+
   for (const [topic, other] of [['', 'research-pumps.md'], ['pumps', 'research.md'], ['pumps', 'research-valves.md']]) {
     test(`that is research${topic && `: ${topic}`} is not cleared when it writes ${other}`, async () => {
       const w = await World.open('research', topic)

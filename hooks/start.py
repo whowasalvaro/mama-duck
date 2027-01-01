@@ -17,11 +17,11 @@ import json
 import os
 import re
 
+import names
 from away import change_order, without_order
-from common import NONE, PLUGIN, lasting, role_titled, run, slug_of
+from common import NONE, PLUGIN, lasting, news_of, role_titled, run, topic_of
 
 ROOM = 9_500   # Claude Code cuts what a hook adds at 10,000 characters
-TOPIC = 40   # characters of a topic that count: it names a session and a file
 SEVERAL = re.compile(r"^\W*Several of one role at once.*$", re.M)   # the line that says how, and what holds where the user wants none
 IN_LINE = ("**One session for each role:** so the user wants it (`parallel`, in the settings). A task waits until the one before of its role is "
            "closed, and goes then to that same session; the state lists, in order, those that wait. If a role has more than one open, each ends its "
@@ -47,8 +47,7 @@ def role_named(project, prompt):
     line = ROLE_LINE.match(written(prompt))
     if not line:
         return None, ""
-    topic = re.split(r"\.(?:\s|$)", line[2] or "")[0].strip()[:TOPIC].strip()   # the task may come after it, on the same line
-    return line[1], topic if slug_of(topic) else ""
+    return line[1], topic_of(line[2] or "")
 
 
 def fitted(text, room, file):
@@ -181,8 +180,9 @@ def act(event, project, notes):
         topic = topic_asked if role and role == asked else ""
     if role:
         project.take_topic(role, topic or "")
-        news = kept.read("news")
-        kept.drop("news")
+        news = news_of(project, notes)
+        if is_new and topic and "state" in project.roles[role]:
+            names.hold(project, project.state_of(role))
         if role == titled and not (is_new and topic):
             kept.first("title", title)
         for held in (notes, kept):

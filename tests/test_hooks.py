@@ -463,6 +463,20 @@ class Names(InApp):
         call = {"tool_name": "mcp__ccd_session_mgmt__set_session_title", "tool_input": {"session_id": f"local_{session}", "title": title}, "tool_response": "Renamed."}
         return ((w.inside(end.act, by, host=f"local_{by[0]}", hook_event_name="PostToolUse", **call) or {}).get("hookSpecificOutput") or {}).get("additionalContext")
 
+    def may_rename(self, w, session, title, by="l1"):
+        """Why the one that renames the session of a letter may not, before the app does it, or None."""
+        call = {"tool_name": "mcp__ccd_session_mgmt__set_session_title", "tool_input": {"session_id": f"local_{session}", "title": title}}
+        answer = w.inside(write.act, by, host=f"local_{by[0]}", hook_event_name="PreToolUse", **call)
+        return answer and answer["hookSpecificOutput"]["permissionDecisionReason"]
+
+    def saves(self, w, session, file, text):
+        """Whether a session may write a state; if so, it does."""
+        call = {"tool_name": "Write", "tool_use_id": "call-1", "tool_input": {"file_path": str(w.root / file)}}
+        if w.inside(write.act, session, host=f"local_{session[0]}", hook_event_name="PreToolUse", **call):
+            return False
+        (w.root / file).write_text(text, "utf-8")
+        return True
+
     def states(self, w):
         return {file.relative_to(w.root).as_posix(): file.read_text("utf-8") for file in (w.root / "work").iterdir()}
 
@@ -562,6 +576,87 @@ class Names(InApp):
         self.assertIsNone(given)
         self.assertIn(f"({self.MORE})", told)
 
+    def test_a_session_that_goes_on_to_another_topic_takes_its_state_there(self):
+        w, tables = self.both(more="A\n"), "work/state_data-tables.md"
+        self.renames(w, "a", "data: viewer")
+        self.assertIn(tables, self.renames(w, "b", "data: tables"))
+        first = self.states(w)[self.FIRST]
+        self.assertEqual(self.states(w), {self.FIRST: first, tables: "A\n"})
+        told, given = self.told_in_app(w, "b1", "Role: data\nMake the tables.", "data: tables")
+        self.assertIn(f"This session is now `data: tables`, and its state is {tables}, moved there from {self.MORE}.", told)
+        self.assertIn(f"({tables})\n\nA", told)
+        self.assertIsNone(given)
+        self.assertIsNone(self.told_in_app(w, "b1", "Go on.", "data: tables")[0], "told once")
+
+        told, given = self.told_in_app(w, "c1", "Role: data: charts\nDraw another.")
+        self.assertIn(f"goes in {self.MORE}, which is empty", told)
+        self.assertEqual(given, "data: charts")
+        self.assertEqual([self.saves(w, "c1", self.MORE, "B\n"), self.saves(w, "c1", tables, "B\n"), self.saves(w, "b1", self.MORE, "A\n")], [True, False, False])
+        expected = {self.FIRST: first, tables: "A\n", self.MORE: "B\n"}
+        self.assertEqual(self.states(w), expected)
+        for session, title, file, text in (("b2", "data: tables", tables, "A"), ("c2", "data: charts", self.MORE, "B"), ("a2", "data: viewer", self.FIRST, "# State")):
+            told, given = self.told_in_app(w, session)
+            self.assertEqual(given, title)
+            self.assertIn(f"({file})\n\n{text}", told)
+        self.assertEqual([self.saves(w, "b2", self.MORE, "A\n"), self.saves(w, "c2", tables, "B\n")], [False, False])
+        self.assertEqual(self.states(w), expected)
+
+        self.renames(w, "a", "data")
+        [(file, text)] = self.states(w).items()
+        self.assertEqual(file, self.FIRST)
+        self.assertRegex(text, r"^# State\n\nThe table is half done\.[^#]*## Left by the session `data: charts`\n\nB\n\n## Left by the session `data: tables`\n\nA\n$")
+
+    def test_one_that_had_several_names_and_is_left_alone(self):
+        w = self.both(more="A\n")
+        for title in ("data: tables", "data: maps", "data: charts", "data: maps"):
+            self.renames(w, "b", title)
+        self.assertEqual({*self.states(w)}, {self.FIRST, "work/state_data-maps.md"})
+        self.renames(w, "b", "data")
+        self.assertEqual(self.states(w), {self.FIRST: "A\n\n## Left by the first session of the role\n\n### State\n\nThe table is half done.\n"})
+
+    def test_the_first_one_keeps_the_state_of_the_role_under_any_name(self):
+        w = self.both()
+        before = self.states(w)
+        for title in ("data: viewer", "data: map"):
+            self.assertIsNone(self.may_rename(w, "a", title))
+            self.assertIsNone(self.renames(w, "a", title))
+            told, given = self.told_in_app(w, "a2")
+            self.assertEqual(given, title)
+            self.assertIn(f"({self.FIRST})", told)
+        self.assertEqual(self.states(w), before)
+
+    def test_a_new_session_takes_up_the_state_that_one_of_its_name_left(self):
+        w = self.both(more="A\n")
+        self.assertIn(f"({self.MORE})\n\nA", self.told_in_app(w, "c1", "Role: data: charts\nGo on with it.")[0])
+        self.assertEqual(self.states(w)[self.MORE], "A\n")
+
+    def test_the_name_of_another_state_is_refused_and_nothing_is_lost(self):
+        roles = {**self.TOPICS["roles"], "data-eu": {"writes": [], "state": "work/state_data-eu.md"}}
+        w = self.both(more="A\n", settings={**self.TOPICS, "roles": roles})
+        self.told_in_app(w, "c1", "Role: data: maps\nDraw it.")   # open, and has saved nothing yet
+        (w.root / "work/state_data-old.md").write_text("old", "utf-8")
+        before = self.states(w)
+        for title, file in (("data: maps", "work/state_data-maps.md"), ("data: Maps!", "work/state_data-maps.md"), ("data: old", "work/state_data-old.md"),
+                            ("data: eu", "work/state_data-eu.md"), ("data: ?", self.FIRST)):
+            refused = self.may_rename(w, "b", title)
+            self.assertIn(file, refused, title)
+            self.assertIn("another topic", refused)
+            self.assertIn(refused, self.renames(w, "b", title), "the app has renamed it all the same")
+            self.assertEqual(self.states(w), before, title)
+            told, given = self.told_in_app(w, "b2")
+            self.assertEqual(given, "data: charts", title)
+            self.assertIn(f"({self.MORE})\n\nA", told)
+        for session, title, by in (("b", "data: Charts", "l1"), ("b", "data", "l1"), ("b", "data: maps", "a1"), ("b", "holiday photos", "l1"), ("a", "data: maps", "l1"), ("unknown", "data: maps", "l1")):
+            self.assertIsNone(self.may_rename(w, session, title, by), title)
+
+    def test_one_that_is_at_work_when_its_name_changes_is_told_where_its_state_is(self):
+        w = self.both(more="A\n")
+        self.renames(w, "b", "data: tables")
+        call = {"tool_name": "Write", "tool_use_id": "call-1", "tool_input": {"file_path": str(w.root / self.MORE)}}
+        self.assertIn("its state is work/state_data-tables.md", str(w.inside(write.act, "b1", host="local_b", **call)))
+        self.assertTrue(self.saves(w, "b1", "work/state_data-tables.md", "C\n"))
+        self.assertFalse((w.root / self.MORE).exists())
+
     def test_a_role_without_a_state_has_its_names_and_no_file(self):
         w = self.world(self.TOPICS)
         before = {file for file in w.root.rglob("*")}
@@ -569,6 +664,9 @@ class Names(InApp):
         self.told_in_app(w, "a1", "Role: research")
         self.told_in_app(w, "b1", "Role: research: maps")
         self.renames(w, "a", "research: pumps")
+        self.assertIsNone(self.may_rename(w, "b", "research: valves"))
+        self.assertIsNone(self.renames(w, "b", "research: valves"))
+        self.renames(w, "b", "research: maps")
         self.assertEqual([self.told_in_app(w, session)[1] for session in ("a2", "b2")], ["research: pumps", "research: maps"])
         self.assertIsNone(self.renames(w, "b", "research"))
         self.assertEqual(self.told_in_app(w, "b3")[1], "research")
@@ -591,8 +689,9 @@ class Names(InApp):
                 self.assertIn("What it may do.", told, "the rest stays")
 
     def test_hooks_json_sends_the_tool_that_renames(self):
-        [entry] = json.loads((PLUGIN / "hooks/hooks.json").read_text("utf-8"))["hooks"]["PostToolUse"]
-        self.assertIn("mcp__ccd_session_mgmt__set_session_title", entry["matcher"].split("|"))
+        for event in ("PreToolUse", "PostToolUse"):
+            [entry] = json.loads((PLUGIN / "hooks/hooks.json").read_text("utf-8"))["hooks"][event]
+            self.assertIn("mcp__ccd_session_mgmt__set_session_title", entry["matcher"].split("|"))
 
 
 class Away(Case):

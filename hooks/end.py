@@ -12,7 +12,7 @@ from pathlib import Path
 import names
 import shell
 from away import PAUSED
-from common import Notes, lasting, role_of, run, tokens_held
+from common import Notes, lasting, news_of, role_of, run, tokens_held
 
 REPORT = re.compile(r"^##+ Report\b.*\n\s*\S", re.M)   # as templates/rules.md asks for it, and not empty
 QUIET = 600   # seconds after its last change in which a report may still be at work, if its worker has sent no message
@@ -44,10 +44,8 @@ def save_request(event, project, notes, role):
     if due in asked or len(asked) >= 2:
         return None
     notes.write("asked", "\n".join([turn, *asked, due]))
-    kept = lasting(project, notes)
-    news = f"{kept.read('news')} " if kept.read("news") else ""   # its state is another since its last message
-    kept.drop("news")
-    return (f"{news}This session holds {tokens} tokens; {when}, and it goes on from {state} alone. Save the state there now, for a "
+    news = news_of(project, notes)   # its state may be another since its last message
+    return (f"{f'{news} ' if news else ''}This session holds {tokens} tokens; {when}, and it goes on from {state} alone. Save the state there now, for a "
             "reader who has not seen this conversation: what is done, what is under way, the next step, what was decided and "
             f"what did not work. The section «{PAUSED}» is there only if the user has stopped the work and given none since, as the skill "
             "`migrate` says. Save it even if little changed.")

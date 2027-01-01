@@ -14,6 +14,7 @@ from pathlib import Path
 PLUGIN = Path(__file__).resolve().parents[1]
 CLEAR_AT = 200_000   # as in clear.js
 TAIL = 1 << 20   # bytes of the transcript that are read first
+TOPIC = 40   # characters of a topic that count: it names a session and a file
 NONE = "none"   # `Role: none`: the user takes the role off a session
 KINDS = {"object": (dict, "an object"), "array": (list, "a list"), "string": (str, "a text"), "integer": (int, "a whole number"), "boolean": (bool, "true or false")}
 
@@ -141,6 +142,13 @@ real_folder = lru_cache(maxsize=None)(os.path.realpath)
 def slug_of(topic):
     """A topic as the name of a file has it, `Asia & Pacific` as asia-pacific, or an empty text if it has no letter nor number."""
     return re.sub(r"[\W_]+", "-", topic.lower()).strip("-")
+
+
+def topic_of(text):
+    """The topic in what follows `Role: data:` or, in a title, `data:`; an empty text if there is none. The task may come after it, on
+    the same line."""
+    topic = re.split(r"\.(?:\s|$)", text)[0].strip()[:TOPIC].strip()
+    return topic if slug_of(topic) else ""
 
 
 def state_of_topic(state, topic):
@@ -369,12 +377,21 @@ def lasting(project, notes):
     return Notes(project.root, host) if host else notes
 
 
+def news_of(project, notes):
+    """What the session that directs has changed of this one since its last message, told once, or None."""
+    kept = lasting(project, notes)
+    news = kept.read("news")
+    kept.drop("news")
+    return news
+
+
 def role_of(project, notes):
     """The role that start.py noted for this session, or None if the settings do not have it. `project` takes its topic."""
     role = notes.read("role")
     if role not in project.roles:
         return None
     project.take_topic(role, lasting(project, notes).read("topic") or "")   # the session that directs may have changed it since
+    notes.first("state", project.state_of(role) or "")   # for clear.js
     return role
 
 

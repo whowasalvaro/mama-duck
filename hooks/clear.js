@@ -73,13 +73,16 @@ async function readProject($) {
     isFaultTold = true
     return null
   }
-  const own = await noted($, 'state') // that of this session
-  const states = [...new Set([...files, own || state])].map(file => ({
-    file,
-    path: `${root}/${file}`,
-    fileName: file.split(/[\\/]/).pop(),
-  }))
-  return { states, clearAt, limits, cancelSeconds }
+  return { root, files, clearAt, limits, cancelSeconds }
+}
+
+// The states that a call names: those of the settings and that of this session,
+// which is another once the session that directs gives it another topic.
+async function statesNamed($, { root, files }, call) {
+  const own = await noted($, 'state')
+  return [...new Set([...files, own || files[0]])]
+    .filter(file => call.includes(file.split(/[\\/]/).pop()))
+    .map(file => ({ file, path: `${root}/${file}` }))
 }
 
 async function giveTool($, project) {
@@ -305,8 +308,7 @@ export function register(on) {
     }
     if (!current?.project || e.agentId !== undefined) return next(e)
     await measureFloor($)
-    const call = JSON.stringify(e)
-    const named = current.project.states.filter(state => call.includes(state.fileName))
+    const named = await statesNamed($, current.project, JSON.stringify(e))
     const [tokens, before] = [await tokensHeld($), []]
     for (const { path } of named) before.push(await stamp($, path))
     const result = await next(e)
