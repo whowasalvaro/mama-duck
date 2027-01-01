@@ -19,9 +19,10 @@ import re
 
 import names
 from away import change_order, without_order
-from common import NONE, PLUGIN, lasting, news_of, role_titled, run, topic_of
+from common import NONE, PLUGIN, lasting, lead_of, news_of, role_titled, run, topic_of
 
 ROOM = 9_500   # Claude Code cuts what a hook adds at 10,000 characters
+LEAST = 1_000   # of them, those that a role keeps so that the state arrives whole
 SEVERAL = re.compile(r"^\W*Several of one role at once.*$", re.M)   # the line that says how, and what holds where the user wants none
 IN_LINE = ("**One session for each role:** so the user wants it (`parallel`, in the settings). A task waits until the one before of its role is "
            "closed, and goes then to that same session; the state lists, in order, those that wait. If a role has more than one open, each ends its "
@@ -51,11 +52,13 @@ def role_named(project, prompt):
 
 
 def fitted(text, room, file):
-    """The text, or its beginning, cut before a heading, with a line that says where the rest is."""
+    """The text, or its beginning, cut before a heading, with a line that says where the rest is. All in `room`, that line too."""
     if len(text) <= room:
         return text
+    line = f"\n\n(Cut here for its length. The rest is in {file}.)"
+    room -= len(line)
     cut = text.rfind("\n#", 1, room)
-    return f"{text[:cut if cut > 0 else room].rstrip()}\n\n(Cut here for its length. The rest is in {file}.)"
+    return f"{text[:cut if cut > 0 else room].rstrip()}{line}"
 
 
 def content(project, file):
@@ -86,8 +89,24 @@ def workers(project):
     return "; ".join(", ".join(names) + (f" ({'each: ' if names[1:] else ''}{known})" if known else "") for known, names in alike.items())
 
 
-def briefing(project, role, topic=""):
-    """What the session is told: its role, the rules that the hooks enforce, and the state."""
+def address_told(project, notes, role):
+    """Where a worker writes to the session that directs: its address, an empty text if none is noted, or None if this is no worker.
+    Its name is no address: a session of another project open at the same time may have it too, and would get the message."""
+    if role in (None, project.lead):
+        return None
+    address = (lead_of(notes) or {}).get("address", project.lead)
+    return "" if address == project.lead else address
+
+
+def moved(project, address):
+    """What a worker is told when the session that directs is no longer where it was told."""
+    if not address:
+        return f"The session `{project.lead}` has no address noted now: write to nobody by that name."
+    return f"The session `{project.lead}`, which directs the work, is now at `{address}`: write to it there, and nowhere else."
+
+
+def briefing(project, role, topic="", address=None):
+    """What the session is told: its role, the rules that the hooks enforce, and the state. `address`: as address_told gives it."""
     settings, folders = project.settings, project.settings.get("folders", {})
     about, duty, duty_file = [], None, None
     if role:
@@ -96,7 +115,10 @@ def briefing(project, role, topic=""):
             about.append(f"It is one more session of that role, for `{topic}`: its state is {project.state_of(role)}, whatever file the "
                          "instructions of the role name, and the others keep theirs.")
         about.append(f"It directs the work of the other sessions, in the roles {workers(project) or '(none yet)'}." if role == project.lead else
-                     f"The session `{project.lead}` directs the work, and gets one message when a task of this session ends.")
+                     f"The session `{project.lead}` directs the work, and gets one message when a task of this session ends" + (
+                         f", sent to `{address}` and not to its name, which a session of another project may have too." if address else
+                         ". Its address is not noted yet, and will be told here: until then write to nobody by that name, which a session of "
+                         "another project may have."))
         about.append(f"It may write in: {', '.join(project.roles[role]['writes'])}.")
         if role not in project.commits:
             about.append(f"The git repository is changed only by: {project.committers}.")
@@ -122,29 +144,32 @@ def briefing(project, role, topic=""):
     state = content(project, state_file)
     if state and role != project.lead:
         state = without_order(state)   # the order is for the session that directs
-    parts = [" ".join([f"[{project.name}]", *about])]
+    parts = [" ".join(about)]
     room = ROOM - len(parts[0]) - 300   # what joins the parts
     if role and role == project.lead:
         parts.append(launching(project))
         room -= len(parts[-1])
     if duty:
-        parts.append("## Role\n\n" + fitted(duty, room - min(len(state or ""), room // 2), duty_file))
+        heading = "## Role\n\n"
+        left = room - len(heading) - len(state or "")
+        parts.append(heading + fitted(duty, left if left >= LEAST else room // 2, duty_file))
         room -= len(parts[-1])
+    is_cut = role and len(state or "") > room
+    parts[0] = f"[{project.name}] {f'Before anything else, read all of {state_file}: it is cut below. ' if is_cut else ''}{parts[0]}"
     parts.append(f"## State of the work ({state_file})\n\n{fitted(state, room, state_file)}" if state else
                  f"The state of the work goes in {state_file}, which is empty or does not exist yet.")
     return "\n\n".join(parts)
 
 
-def answer_to(name, project, role, topic="", more=None, title=None):
+def answer_to(name, project, role, topic="", more=None, title=None, address=None):
     """What the hook gives back: what the session is told and, if it is to change, its title."""
-    told = {"hookEventName": name, "additionalContext": "\n\n".join(filter(None, (briefing(project, role, topic), more)))}
+    told = {"hookEventName": name, "additionalContext": "\n\n".join(filter(None, (briefing(project, role, topic, address), more)))}
     return {"hookSpecificOutput": {**told, **({"sessionTitle": title} if title else {})}}
 
 
 def take_off(project, notes, kept, title):
     """The user takes the role off this session. If it directed the work, the workers have nobody to write to."""
-    address = lead_address(project)
-    if notes.lead.exists() and json.loads(notes.lead.read_text("utf-8")) == address:
+    if lead_of(notes) == lead_address(project):
         notes.lead.unlink()
     for held in (notes, kept):
         for name in ("role", "topic", "title", "news", "state", "owes"):
@@ -195,8 +220,11 @@ def act(event, project, notes):
         notes.first("state", project.state_of(role) or "")   # for clear.js
     order = change_order(event, project, project.state_of(role) or project.settings["state"]) if (
         role and role == project.lead and not is_start) else None
-    more = " ".join(filter(None, (order, news)))
-    if not is_start and (not role or (role, topic) == had):
+    address = address_told(project, notes, role)
+    is_moved = address is not None and notes.first("lead told", address)
+    is_told = not is_start and (not role or (role, topic) == had)   # its role and the rest, by a message before
+    more = " ".join(filter(None, (order, news, moved(project, address) if is_told and is_moved else None)))
+    if is_told:
         return {"hookSpecificOutput": {"hookEventName": name, "additionalContext": f"[{project.name}] {more}"}} if more else None
     if role and role == project.lead:
         notes.lead.parent.mkdir(parents=True, exist_ok=True)
@@ -205,7 +233,7 @@ def act(event, project, notes):
     # names the role stays as it is, but for that of the role alone in a session that begins with a topic.
     last = None if is_new and topic else kept.read("title")
     is_titled = role == titled and not (is_new and topic and title.strip() == role)
-    return answer_to(name, project, role, topic, more, None if is_titled else last if role and role_titled(project, last) == role else f"{role}: {topic}" if topic else role)
+    return answer_to(name, project, role, topic, more, None if is_titled else last if role and role_titled(project, last) == role else f"{role}: {topic}" if topic else role, address)
 
 
 if __name__ == "__main__":

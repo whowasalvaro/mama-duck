@@ -12,7 +12,7 @@ from pathlib import Path
 import names
 import shell
 from away import PAUSED
-from common import Notes, lasting, news_of, role_of, run, tokens_held
+from common import Notes, lasting, lead_of, news_of, role_of, run, tokens_held
 
 REPORT = re.compile(r"^##+ Report\b.*\n\s*\S", re.M)   # as templates/rules.md asks for it, and not empty
 QUIET = 600   # seconds after its last change in which a report may still be at work, if its worker has sent no message
@@ -157,16 +157,12 @@ def commit_request(event, project, notes, role):
 
 def message_request(project, notes, role):
     """Asked of a worker that got a task and sent no message since. The debt ends with the request: never asked twice."""
-    kept = lasting(project, notes)
-    if role in (None, project.lead) or kept.read("owes") is None or not notes.lead.exists():
+    kept, lead = lasting(project, notes), lead_of(notes)
+    if role in (None, project.lead) or kept.read("owes") is None or not lead:
         return None
     kept.drop("owes")
     return (f"The session `{project.lead}`, which directs the work, has not been told how this ended. Before anything else, send it "
-            f"one message with SendMessage, to `{lead_of(notes)['address']}`: what is done or what stops it, and the file with the result.")
-
-
-def lead_of(notes):
-    return json.loads(notes.lead.read_text("utf-8"))
+            f"one message with SendMessage, to `{lead['address']}`: what is done or what stops it, and the file with the result.")
 
 
 def act(event, project, notes):
@@ -177,8 +173,9 @@ def act(event, project, notes):
             told = names.renamed(call, project, notes)
             return told and {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": f"[{project.name}] {told}"}}
         to = re.sub(r" \[\w+\]$", "", str(call.get("to") or call.get("session_id")))
+        lead = lead_of(notes)
         is_sent = not (isinstance(reply, dict) and reply.get("success") is False)
-        if is_sent and notes.lead.exists() and to in (project.lead, *lead_of(notes).values()):
+        if is_sent and lead and to in (project.lead, *lead.values()):
             lasting(project, notes).drop("owes")
         return None
     if event.get("background_tasks"):

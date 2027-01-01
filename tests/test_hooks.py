@@ -430,6 +430,63 @@ class Start(InApp):
         w.hook("UserPromptSubmit", "s0", env={"CLAUDE_CODE_HOST_SESSION_ID": "local_lead"}, prompt="Role: none", session_title="lead", from_user=True)
         self.assertEqual(w.stop(), "")
 
+    def test_a_worker_is_told_the_address_of_the_session_that_directs_its_own_project(self):
+        names, worlds = ("lead_a", "lead_b"), []
+        for name in names:
+            roles = {name: {"writes": ["**"]}, "research": SETTINGS["roles"]["research"]}
+            worlds.append(self.world({**SETTINGS, "lead": name, "roles": roles}))
+        data = str(worlds[0].base / "data")   # one for all the projects, as Claude Code has it
+
+        def env(pipe="own"):
+            return {"CLAUDE_PLUGIN_DATA": data, "CLAUDE_CODE_MESSAGING_SOCKET": pipe}
+        by_name = "write to nobody by that name"
+        for w, name in zip(worlds, names):
+            self.assertIn(by_name, w.briefing("research", f"early-{name}", env=env()), "no session directs yet")
+        for w, name in zip(worlds, names):
+            w.start(name, name, env=env(f"pipe-of-{name}-1"))
+        for (w, name), other in zip(zip(worlds, names), reversed(names)):
+            text = w.briefing("research", f"late-{name}", env=env())
+            self.assertIn(f"`uds:pipe-of-{name}-1`", text)
+            self.assertNotIn(f"pipe-of-{other}", text)
+            self.assertNotIn(by_name, text)
+
+        def message(w, session):
+            given = w.hook("UserPromptSubmit", session, prompt="Go on.", session_title="research", env=env())
+            return (given or {}).get("hookSpecificOutput", {}).get("additionalContext")
+        self.assertIn("`uds:pipe-of-lead_a-1`", message(worlds[0], "early-lead_a"), "it was noted meanwhile")
+        self.assertIsNone(message(worlds[0], "late-lead_a"), "told once")
+        worlds[0].start("lead_a", "lead_a", env=env("pipe-of-lead_a-2"))
+        for session in ("early-lead_a", "late-lead_a"):
+            self.assertIn("`uds:pipe-of-lead_a-2`", message(worlds[0], session), "it has started again")
+            self.assertIsNone(message(worlds[0], session), "told once")
+        self.assertIsNone(message(worlds[1], "late-lead_b"), "the other project")
+
+    def test_a_worker_is_told_when_no_session_directs_any_more(self):
+        w = self.world()
+        w.lead_and_worker()
+        w.hook("UserPromptSubmit", "s0", env={"CLAUDE_CODE_HOST_SESSION_ID": "local_lead"}, prompt="Role: none", session_title="lead", from_user=True)
+        self.assertIn("write to nobody by that name", str(w.hook("UserPromptSubmit", prompt="Go on.", session_title="research")))
+
+    def test_a_long_state_arrives_whole_or_is_to_be_read_first(self):
+        for host in (None, "local_lead"):
+            for of_state, of_role in ((4000, 0), (4000, 2200), (4000, 9000), (9000, 2200), (9000, 9000)):
+                with self.subTest(host=host, state=of_state, role=of_role):
+                    w = self.world()
+                    state = "# State\n\n## Now\n\n" + "The pump. " * 900
+                    (w.root / "STATE.md").write_text(state[:of_state - 5] + "\nEND\n", "utf-8")
+                    (w.root / "roles/lead.md").write_text("# Duty\n\n" + "Plan. " * (of_role // 6), "utf-8")
+                    w.inside(start.act, "s0", host=host, hook_event_name="UserPromptSubmit", prompt="/nap", from_user=True)
+                    cleared = w.inside(start.act, "s9", host=host, hook_event_name="SessionStart", source="clear", session_title="lead")
+                    text = cleared["hookSpecificOutput"]["additionalContext"]
+                    self.assertLess(len(text), 10_000)
+                    self.assertIn("## The user is away", text)
+                    if of_state == 4000:
+                        self.assertIn("\nEND", text)
+                        self.assertNotIn("read all of STATE.md", text)
+                    else:
+                        self.assertNotIn("\nEND", text)
+                        self.assertTrue(text.startswith(f"[{NAME}] Before anything else, read all of STATE.md"), text[:200])
+
     def test_long_files_are_cut_at_a_heading_and_say_so(self):
         w = self.world()
         (w.root / "STATE.md").write_text("# State\n" + "## Part\n" + "é" * 3000 + "\n## Part\n" + "é" * 9000 + "\n# End\nlast words\n", "utf-8")

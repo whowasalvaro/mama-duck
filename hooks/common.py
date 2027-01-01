@@ -377,6 +377,14 @@ def lasting(project, notes):
     return Notes(project.root, host) if host else notes
 
 
+def lead_of(notes):
+    """Where the session that directs this project is, {"address", "host"}, or None if none is noted, or another hook is writing it now."""
+    try:
+        return json.loads(notes.lead.read_text("utf-8"))
+    except (FileNotFoundError, ValueError):
+        return None
+
+
 def news_of(project, notes):
     """What the session that directs has changed of this one since its last message, told once, or None."""
     kept = lasting(project, notes)

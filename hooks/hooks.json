@@ -2,10 +2,10 @@
   "modules": ["./clear.js"],
   "hooks": {
     "SessionStart": [
-      { "hooks": [{ "type": "command", "shell": "bash", "command": "hook=start; . \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\"", "timeout": 30 }] }
+      { "hooks": [{ "type": "command", "shell": "bash", "command": "hook=start; . \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\"", "timeout": 60 }] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "shell": "bash", "command": "hook=start; . \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\"", "timeout": 30 }] }
+      { "hooks": [{ "type": "command", "shell": "bash", "command": "hook=start; . \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\"", "timeout": 60 }] }
     ],
     "PreToolUse": [
       {
